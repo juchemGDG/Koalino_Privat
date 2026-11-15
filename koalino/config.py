@@ -113,6 +113,51 @@ def embedded_python_executable() -> str | None:
     return None
 
 
+def is_embedded_python(python: str | None) -> bool:
+    """True, wenn ``python`` der mitgelieferte Interpreter im Programmpaket ist."""
+    if not python:
+        return False
+    try:
+        mine = Path(python).resolve()
+    except OSError:
+        return False
+    for cand in _embedded_runtime_candidates():
+        try:
+            if cand.exists() and cand.resolve() == mine:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def python_user_base() -> Path:
+    """Ordner für nachinstallierte Pakete der mitgelieferten Runtime.
+
+    Liegt im Benutzerverzeichnis statt im Programmpaket: Auf macOS ist das
+    signierte/notarisierte App-Bundle schreibgeschützt bzw. würde durch
+    Schreiben ungültig, unter Windows kann ``Programme`` ohne Adminrechte nicht
+    beschrieben werden. Außerdem überleben die Pakete ein Programm-Update.
+    Pip legt darunter selbst einen versionsspezifischen Ordner an
+    (``lib/python3.12/site-packages``).
+    """
+    return _user_config_dir() / "python_user"
+
+
+def python_env(python: str | None, base: dict | None = None) -> dict:
+    """Umgebung zum Starten von ``python`` (pip, Schülerprogramme, Debugger).
+
+    Für die mitgelieferte Runtime wird ``PYTHONUSERBASE`` auf
+    :func:`python_user_base` gesetzt, damit ``pip install --user`` dorthin
+    schreibt und der Interpreter die Pakete beim Start automatisch findet.
+    Fremde Interpreter (System-Python, venv) bleiben unverändert.
+    """
+    env = dict(os.environ if base is None else base)
+    if is_embedded_python(python):
+        env["PYTHONUSERBASE"] = str(python_user_base())
+        env.pop("PYTHONNOUSERSITE", None)
+    return env
+
+
 def preferred_python_interpreter() -> str | None:
     """Bevorzugter Interpreter für die UI-Auswahl (erster ermittelter Treffer)."""
     found = detect_python_interpreters()

@@ -30,6 +30,7 @@ from .config import (
     APP_NAME,
     FOBIZZ_URL,
     APP_VERSION,
+    python_env,
     dev_tools_enabled,
     THEME,
     SUPPORTED_BOARDS,
@@ -1410,7 +1411,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             # Ungepufferte, UTF-8-Ausgabe erzwingen – greift auch für
             # Subprozesse, die das Schüler-Programm selbst startet, sodass
             # Ausgaben/Fehler sofort statt verzögert erscheinen.
-            env = os.environ.copy()
+            env = python_env(python)   # inkl. Benutzer-Paketordner der Runtime
             env["PYTHONUNBUFFERED"] = "1"
             env["PYTHONIOENCODING"] = "utf-8"
             if debug_step is not None:

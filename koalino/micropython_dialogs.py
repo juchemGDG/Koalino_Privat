@@ -15,7 +15,7 @@ from PyQt6.QtGui import QColor
 
 from . import ap_password
 from .qt_utils import ThemedComboBox
-from .config import THEME, SUPPORTED_BOARDS, LIB_REPO_ZIP, python_executable, tool_command
+from .config import THEME, SUPPORTED_BOARDS, LIB_REPO_ZIP, python_executable, tool_command, python_env, is_embedded_python
 from .net_hints import with_network_hint
 
 MICROBIT_V2_RELEASES_API = "https://api.github.com/repos/microbit-foundation/micropython-microbit-v2/releases/latest"
@@ -1858,11 +1858,17 @@ class _PipWorker(QThread):
                 continue
 
             self.log.emit(f"{'Installiere' if self._action == 'install' else 'Deinstalliere'} {pkg} …\n")
-            cmd = [self._python, "-m", "pip", self._action, pkg]
+            cmd = [self._python, "-m", "pip", self._action]
+            # Mitgelieferte Runtime: ins Benutzerverzeichnis installieren
+            # (PYTHONUSERBASE aus python_env), nie ins Programmpaket.
+            if self._action == "install" and is_embedded_python(self._python):
+                cmd.append("--user")
+            cmd.append(pkg)
             if self._action == "uninstall":
                 cmd.append("-y")
             try:
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=300,
+                                   env=python_env(self._python))
                 self.log.emit(r.stdout)
                 if r.returncode == 0:
                     self.log.emit(f"✓ {pkg} erfolgreich.\n")
@@ -1881,6 +1887,7 @@ class _PipWorker(QThread):
                         [self._python, "-m", "pip", "install", "--user",
                          "--break-system-packages", pkg],
                         capture_output=True, text=True, timeout=300,
+                        env=python_env(self._python),
                     )
                     self.log.emit(retry.stdout)
                     if retry.returncode == 0:
@@ -1938,6 +1945,7 @@ class _PipListWorker(QThread):
             r = subprocess.run(
                 [self._python, "-m", "pip", "list", "--format=columns"],
                 capture_output=True, text=True, timeout=60,
+                env=python_env(self._python),
             )
             lines = [ln for ln in r.stdout.splitlines()[2:] if ln.strip()]
             self.result.emit(lines)
