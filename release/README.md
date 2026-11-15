@@ -73,6 +73,16 @@ Hinweis: Die Runtime vergroessert die Downloadpakete deutlich, macht den Start
 aber unabhaengig von einer vorinstallierten Python-Installation auf
 Zielsystemen.
 
+## kubix in der Runtime
+
+Die Lernbibliothek [kubix](https://github.com/juchemGDG/kubix) (Menü *Python →
+kubix-Aufgaben*) wird nicht von PyPI geholt, sondern im Build aus dem
+Repository in die mitgelieferte Runtime installiert: Der Workflow checkt es nach
+`_kubix/` aus und setzt `KUBIX_SRC`; `create_embedded_runtime.sh/.ps1`
+installieren es per `pip install`. Ohne `KUBIX_SRC` (z. B. lokale Builds) wird es
+uebersprungen, Koalino bietet dann die Installation per pip-Manager an. Dazu
+kommt `pygame` (~36 MB, ~800 Dateien) in `requirements-runtime.txt`.
+
 ## macOS: Signieren und Notarisieren
 
 `release/scripts/sign_macos.sh` signiert das App-Bundle mit dem

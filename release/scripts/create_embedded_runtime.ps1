@@ -101,6 +101,16 @@ if (-not $SkipRequirements) {
     if ($LASTEXITCODE -ne 0) {
         throw "Installation der Runtime-Pakete fehlgeschlagen."
     }
+    # Lernbibliothek kubix offline mitliefern (aus ausgechecktem Repository, nicht von PyPI).
+    if ($env:KUBIX_SRC -and (Test-Path (Join-Path $env:KUBIX_SRC "pyproject.toml"))) {
+        Write-Host "Installiere kubix aus $env:KUBIX_SRC ..."
+        & $RuntimePy -m pip install $env:KUBIX_SRC
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installation von kubix fehlgeschlagen."
+        }
+    } else {
+        Write-Host "kubix nicht mitgeliefert (KUBIX_SRC nicht gesetzt)."
+    }
 } else {
     Write-Host "Ueberspringe Paket-Installation (-SkipRequirements)."
 }

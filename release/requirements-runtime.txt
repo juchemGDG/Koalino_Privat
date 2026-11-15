@@ -10,3 +10,7 @@ requests>=2.31.0
 # Datenauswertung: „Als Python-Code …“ erzeugt Programme mit matplotlib –
 # mitgeliefert, weil pip in Schulnetzen oft am Proxy scheitert.
 matplotlib>=3.8
+# kubix (Lernbibliothek „Würfelwelt“, Menü Python → kubix-Aufgaben) braucht pygame.
+# kubix selbst wird nicht von PyPI geholt, sondern im Build aus dem Repository
+# juchemGDG/kubix installiert (KUBIX_SRC, siehe create_embedded_runtime.*).
+pygame>=2.5

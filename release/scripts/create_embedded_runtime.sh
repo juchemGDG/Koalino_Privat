@@ -153,6 +153,15 @@ echo "Upgrade pip in python_runtime ..."
 if [[ "$SKIP_REQUIREMENTS" -eq 0 ]]; then
   echo "Installiere Runtime-Pakete aus $REQ_FILE ..."
   "$RUNTIME_PY" -m pip install -r "$REQ_FILE"
+  # Lernbibliothek kubix offline mitliefern: aus einem ausgecheckten Repository
+  # (KUBIX_SRC), nicht von PyPI. Ohne KUBIX_SRC wird sie uebersprungen; Koalino
+  # bietet dann die Installation per pip-Manager an.
+  if [[ -n "${KUBIX_SRC:-}" && -f "${KUBIX_SRC}/pyproject.toml" ]]; then
+    echo "Installiere kubix aus $KUBIX_SRC ..."
+    "$RUNTIME_PY" -m pip install "$KUBIX_SRC"
+  else
+    echo "kubix nicht mitgeliefert (KUBIX_SRC nicht gesetzt)."
+  fi
 else
   echo "Ueberspringe Paket-Installation (--skip-requirements)."
 fi
