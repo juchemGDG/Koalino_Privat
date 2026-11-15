@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements für Koalino unter der Hardened Runtime (Pflicht für die
+  Notarisierung). Gilt für die App selbst, QtWebEngineProcess und das
+  mitgelieferte Python (python_runtime).
+
+  - allow-jit / allow-unsigned-executable-memory:
+      Chromium (QtWebEngine) braucht JIT für JavaScript; Python/ctypes/cffi
+      erzeugen ausführbaren Speicher.
+  - disable-library-validation:
+      Das mitgelieferte Python lädt per pip nachinstallierte Pakete (numpy,
+      pygame, …), deren .so/.dylib nicht mit unserem Team-Zertifikat signiert
+      sind. Ohne diese Ausnahme verweigert macOS das Laden.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>

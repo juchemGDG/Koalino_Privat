@@ -52,14 +52,12 @@ if [[ "$INCLUDE_RUNTIME" == "1" ]]; then
   BUNDLED_PY="$APP_PATH/Contents/Resources/python_runtime/python/bin/python3"
   PYTHONDONTWRITEBYTECODE=1 "$BUNDLED_PY" --version
   PYTHONDONTWRITEBYTECODE=1 "$BUNDLED_PY" -m pip --version
-
-  # Das Hineinkopieren bricht das Resources-Siegel der Ad-hoc-Signatur –
-  # Bundle neu signieren (ohne --deep: die inneren Binaries hat PyInstaller
-  # bereits signiert, nur das Siegel muss neu) und streng verifizieren.
-  echo "Signiere App-Bundle neu (ad hoc) ..."
-  codesign --force -s - "$APP_PATH"
-  codesign --verify --deep --strict "$APP_PATH"
 fi
+
+# Signieren: mit MACOS_SIGN_IDENTITY per Developer ID + Hardened Runtime
+# (alle Binaries einzeln, inkl. Runtime), sonst ad hoc wie bisher. Muss nach
+# dem Hineinkopieren der Runtime passieren – das bricht sonst das Siegel.
+bash "$ROOT_DIR/release/scripts/sign_macos.sh" app "$APP_PATH"
 
 hdiutil create \
   -volname "Koalino" \
@@ -67,6 +65,11 @@ hdiutil create \
   -ov \
   -format UDZO \
   "$DMG_PATH"
+
+# DMG signieren und notarisieren (nur wenn Zertifikat/Zugangsdaten da sind).
+# Das Ticket wird an DMG und App in dist/ geheftet – deshalb das ZIP erst danach.
+bash "$ROOT_DIR/release/scripts/sign_macos.sh" dmg "$DMG_PATH"
+bash "$ROOT_DIR/release/scripts/sign_macos.sh" notarize "$DMG_PATH" "$APP_PATH"
 
 # -y erhält Symlinks (App-Bundle und Runtime enthalten welche); aus dist/
 # heraus packen, damit im Archiv nicht der komplette Build-Pfad landet.

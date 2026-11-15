@@ -73,6 +73,32 @@ Hinweis: Die Runtime vergroessert die Downloadpakete deutlich, macht den Start
 aber unabhaengig von einer vorinstallierten Python-Installation auf
 Zielsystemen.
 
+## macOS: Signieren und Notarisieren
+
+`release/scripts/sign_macos.sh` signiert das App-Bundle mit dem
+Developer-ID-Zertifikat (Hardened Runtime, Zeitstempel, jede Binaerdatei
+einzeln – auch die der eingebetteten Runtime), signiert die DMG, laesst sie von
+Apple notarisieren und heftet das Ticket an DMG und App. Entitlements:
+`release/macos/entitlements.plist` (JIT fuer QtWebEngine, Laden von per pip
+nachinstallierten Paketen durch das mitgelieferte Python).
+
+Fehlen Zertifikat oder Zugangsdaten, wird wie frueher ad hoc signiert und nicht
+notarisiert – der Build bricht nicht ab.
+
+GitHub-Secrets (Repo → Settings → Secrets and variables → Actions):
+
+| Secret | Inhalt |
+|---|---|
+| `MACOS_CERT_P12` | „Developer ID Application“-Zertifikat **mit privatem Schluessel** als .p12, base64-kodiert (`base64 -i cert.p12 \| pbcopy`) |
+| `MACOS_CERT_PASSWORD` | Passwort, das beim Export der .p12 vergeben wurde |
+| `APPLE_ID` | Apple-ID (E-Mail) des Developer-Accounts |
+| `APPLE_TEAM_ID` | 10-stellige Team-ID (developer.apple.com → Membership) |
+| `APPLE_APP_PASSWORD` | App-spezifisches Passwort von account.apple.com (nicht das Apple-ID-Passwort) |
+
+Lokal signieren: `MACOS_SIGN_IDENTITY="Developer ID Application: … (TEAMID)"`
+(plus die drei `APPLE_*`-Variablen fuer die Notarisierung) setzen und
+`build_macos.sh` wie gewohnt aufrufen.
+
 ## Eingebettete Python-Runtime (Hybrid-Modus)
 
 Fuer Schulserver oder Umgebungen ohne zuverlaessige Python-Installation kann
