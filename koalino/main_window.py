@@ -303,6 +303,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         # ── Python ──
         self._m_python = mb.addMenu("Python")
         self._add_action(self._m_python, "📦  Pakete installieren (pip) …", self._open_pip_manager)
+        self._add_action(self._m_python, "🧊  kubix-Aufgaben …", self._open_kubix_aufgaben)
         self._m_upy = mb.addMenu("MicroPython")
         self._m_upy.setEnabled(False)
 
@@ -2479,6 +2480,43 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         from .micropython_dialogs import PipManagerDialog
         dlg = PipManagerDialog(self, python_exec=self._get_python_executable())
         dlg.exec()
+
+    def _open_kubix_aufgaben(self):
+        """Aufgabe der Lernbibliothek kubix wählen → Vorlage (.py) + Arbeitsblatt (.md) ins Projekt."""
+        from . import kubix_aufgaben as ka
+        python = self._get_python_executable()
+        self.setCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, daten = ka.lade_liste(python)
+        finally:
+            self.unsetCursor()
+        if not ok and daten == ka.FEHLT:
+            antwort = QMessageBox.question(
+                self, "kubix installieren?",
+                "Die Lernbibliothek „kubix“ ist in diesem Python noch nicht installiert.\n\n"
+                "Jetzt installieren? (Internetverbindung nötig)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if antwort == QMessageBox.StandardButton.Yes:
+                from .micropython_dialogs import PipManagerDialog
+                dlg = PipManagerDialog(self, python_exec=python)
+                dlg.show()
+                dlg._run_pip(["kubix"], "install")
+                dlg.exec()
+            return
+        if not ok:
+            QMessageBox.warning(self, "kubix", str(daten))
+            return
+        dlg = ka.KubixAufgabenDialog(daten, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.gewaehlt() is None:
+            return
+        ordner = os.path.join(self._cfg.sketchbook, ka.ORDNERNAME)
+        ok, res = ka.exportiere(python, dlg.gewaehlt(), ordner)
+        if not ok:
+            QMessageBox.warning(self, "kubix", str(res))
+            return
+        self._open_file_path(res["py"])
+        self._open_worksheet_preview(res["md"])
 
     def _is_light_system_palette(self) -> bool:
         palette = QApplication.instance().palette() if QApplication.instance() else self.palette()

@@ -1,0 +1,98 @@
+"""Anbindung der Lernbibliothek „kubix“: Aufgabenliste, Vorlage + Arbeitsblatt ins Projekt.
+
+kubix ist ein eigenständiges Python-Paket (pip install kubix) und gehört nicht
+zu Koalino. Koalino spricht es nur über die Kommandozeile an
+(``python -m kubix liste`` / ``python -m kubix export <nr> <ordner>``) – so
+bleibt die Kopplung lose und die Bibliothek unabhängig weiterentwickelbar.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+
+from .config import python_env
+
+FEHLT = "fehlt"                 # kubix ist im gewählten Python nicht installiert
+ORDNERNAME = "kubix_aufgaben"   # NICHT „kubix“: ein Ordner dieses Namens würde das Paket verdecken
+
+
+def _auswerten(returncode: int, stdout: str, stderr: str):
+    """(ok, Daten oder Fehlertext). Bei fehlendem Paket ist der Text ``FEHLT``."""
+    if returncode != 0:
+        if "No module named kubix" in (stderr or "") or "No module named 'kubix'" in (stderr or ""):
+            return False, FEHLT
+        letzte = [z for z in (stderr or "").strip().splitlines() if z.strip()]
+        return False, letzte[-1] if letzte else f"kubix meldete einen Fehler (Code {returncode})."
+    zeilen = [z for z in (stdout or "").strip().splitlines() if z.strip()]
+    try:
+        return True, json.loads(zeilen[-1])
+    except (IndexError, ValueError):
+        return False, "Unerwartete Antwort von kubix."
+
+
+def _starte(python: str, *args: str):
+    try:
+        # Neutrales Arbeitsverzeichnis: ein „kubix“-Ordner im Projekt darf das Paket nicht verdecken.
+        r = subprocess.run(
+            [python, "-m", "kubix", *args], capture_output=True, text=True, timeout=60,
+            env=python_env(python), cwd=tempfile.gettempdir(),
+        )
+    except subprocess.TimeoutExpired:
+        return False, "Zeitüberschreitung beim Aufruf von kubix."
+    except OSError as e:
+        return False, f"Python konnte nicht gestartet werden: {e}"
+    return _auswerten(r.returncode, r.stdout, r.stderr)
+
+
+def lade_liste(python: str):
+    """(True, [ {nr, titel, konzept}, … ]) oder (False, Fehlertext / FEHLT)."""
+    return _starte(python, "liste")
+
+
+def exportiere(python: str, nr: int, ordner: str):
+    """Schreibt Vorlage und Arbeitsblatt in ``ordner``: (True, {py, md}) oder (False, Text)."""
+    return _starte(python, "export", str(nr), ordner)
+
+
+try:
+    from PyQt6.QtWidgets import (
+        QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem, QVBoxLayout,
+    )
+    from PyQt6.QtCore import Qt
+except ImportError:      # reine Logik bleibt ohne Qt testbar
+    QDialog = None
+
+
+if QDialog is not None:
+    class KubixAufgabenDialog(QDialog):
+        """Auswahl einer kubix-Aufgabe."""
+
+        def __init__(self, aufgaben: list[dict], parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("kubix – Aufgaben")
+            self.setMinimumSize(460, 360)
+            lay = QVBoxLayout(self)
+            lay.addWidget(QLabel(
+                "🧊  <b>Wähle eine Aufgabe.</b><br>"
+                "Koalino legt dir eine Programm-Vorlage an und öffnet das Arbeitsblatt."))
+            self._liste = QListWidget()
+            for a in aufgaben:
+                item = QListWidgetItem(f"{a['nr']}.  {a['titel']}   –   {a['konzept']}")
+                item.setData(Qt.ItemDataRole.UserRole, a["nr"])
+                self._liste.addItem(item)
+            if self._liste.count():
+                self._liste.setCurrentRow(0)
+            self._liste.itemDoubleClicked.connect(lambda _i: self.accept())
+            lay.addWidget(self._liste)
+            tasten = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            tasten.button(QDialogButtonBox.StandardButton.Ok).setText("Aufgabe starten")
+            tasten.button(QDialogButtonBox.StandardButton.Cancel).setText("Abbrechen")
+            tasten.accepted.connect(self.accept)
+            tasten.rejected.connect(self.reject)
+            lay.addWidget(tasten)
+
+        def gewaehlt(self):
+            item = self._liste.currentItem()
+            return item.data(Qt.ItemDataRole.UserRole) if item else None
