@@ -2525,7 +2525,16 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             QMessageBox.warning(self, "kubix", str(res))
             return
         self._open_file_path(res["py"])
-        self._open_worksheet_preview(res["md"])
+        crash_log.note("kubix: Vorlage geöffnet, Arbeitsblatt folgt")
+        # Vorschau erst nach dem Schließen des Dialogs und dem Aufbau des Tabs zeigen:
+        # eine WebEngine-Ansicht mitten im Umbau anzuzeigen, bricht auf macOS (Chromium) ab.
+        QTimer.singleShot(400, lambda md=res["md"]: self._kubix_arbeitsblatt_zeigen(md))
+
+    def _kubix_arbeitsblatt_zeigen(self, md: str):
+        from . import crash_log
+        crash_log.note("kubix: Arbeitsblatt-Vorschau öffnen")
+        self._open_worksheet_preview(md)
+        crash_log.note("kubix: Arbeitsblatt-Vorschau offen")
 
     def _is_light_system_palette(self) -> bool:
         palette = QApplication.instance().palette() if QApplication.instance() else self.palette()
