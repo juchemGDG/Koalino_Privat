@@ -2484,12 +2484,15 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     def _open_kubix_aufgaben(self):
         """Aufgabe der Lernbibliothek kubix wählen → Vorlage (.py) + Arbeitsblatt (.md) ins Projekt."""
         from . import kubix_aufgaben as ka
+        from . import crash_log
         python = self._get_python_executable()
+        crash_log.note(f"kubix: Liste laden mit {python}")
         self.setCursor(Qt.CursorShape.WaitCursor)
         try:
-            ok, daten = ka.lade_liste(python)
+            ok, daten = ka.im_hintergrund(ka.lade_liste, python)
         finally:
             self.unsetCursor()
+        crash_log.note(f"kubix: Liste fertig (ok={ok})")
         if not ok and daten == ka.FEHLT:
             antwort = QMessageBox.question(
                 self, "kubix installieren?",
@@ -2511,7 +2514,13 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         if dlg.exec() != QDialog.DialogCode.Accepted or dlg.gewaehlt() is None:
             return
         ordner = os.path.join(self._cfg.sketchbook, ka.ORDNERNAME)
-        ok, res = ka.exportiere(python, dlg.gewaehlt(), ordner)
+        crash_log.note(f"kubix: Export nach {ordner}")
+        self.setCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, res = ka.im_hintergrund(ka.exportiere, python, dlg.gewaehlt(), ordner)
+        finally:
+            self.unsetCursor()
+        crash_log.note(f"kubix: Export fertig (ok={ok})")
         if not ok:
             QMessageBox.warning(self, "kubix", str(res))
             return

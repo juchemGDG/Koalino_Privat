@@ -55,6 +55,32 @@ def exportiere(python: str, nr: int, ordner: str):
     return _starte(python, "export", str(nr), ordner)
 
 
+def im_hintergrund(funktion, *args):
+    """Führt ``funktion`` in einem Thread aus und hält dabei die Oberfläche bedienbar
+    (Ereignisschleife läuft weiter, kein „Beachball“). Rückgabe: Ergebnis der Funktion."""
+    import threading
+    from PyQt6.QtCore import QEventLoop, QTimer
+    ergebnis: list = []
+
+    def lauf():
+        try:
+            ergebnis.append(funktion(*args))
+        except Exception as e:      # nie den Thread mit Exception enden lassen
+            ergebnis.append((False, f"{type(e).__name__}: {e}"))
+
+    t = threading.Thread(target=lauf, daemon=True)
+    t.start()
+    schleife = QEventLoop()
+    timer = QTimer()
+    timer.setInterval(50)
+    timer.timeout.connect(lambda: None if t.is_alive() else schleife.quit())
+    timer.start()
+    if t.is_alive():
+        schleife.exec()
+    timer.stop()
+    return ergebnis[0]
+
+
 try:
     from PyQt6.QtWidgets import (
         QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem, QVBoxLayout,
