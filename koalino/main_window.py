@@ -2487,11 +2487,12 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         from . import crash_log
         python = self._get_python_executable()
         crash_log.note(f"kubix: Liste laden mit {python}")
-        self.setCursor(Qt.CursorShape.WaitCursor)
+        # Kein setCursor(WaitCursor): bricht auf macOS 27 in Chromium (WebEngine) ab.
+        self.statusBar().showMessage("kubix: Aufgaben werden geladen …")
         try:
             ok, daten = ka.im_hintergrund(ka.lade_liste, python)
         finally:
-            self.unsetCursor()
+            self.statusBar().clearMessage()
         crash_log.note(f"kubix: Liste fertig (ok={ok})")
         if not ok and daten == ka.FEHLT:
             antwort = QMessageBox.question(
@@ -2515,11 +2516,11 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             return
         ordner = os.path.join(self._cfg.sketchbook, ka.ORDNERNAME)
         crash_log.note(f"kubix: Export nach {ordner}")
-        self.setCursor(Qt.CursorShape.WaitCursor)
+        self.statusBar().showMessage("kubix: Aufgabe wird angelegt …")
         try:
             ok, res = ka.im_hintergrund(ka.exportiere, python, dlg.gewaehlt(), ordner)
         finally:
-            self.unsetCursor()
+            self.statusBar().clearMessage()
         crash_log.note(f"kubix: Export fertig (ok={ok})")
         if not ok:
             QMessageBox.warning(self, "kubix", str(res))
