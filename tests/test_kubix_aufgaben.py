@@ -44,3 +44,12 @@ def test_aufruf_mit_stub_paket(tmp_path, monkeypatch):
 
 def test_projektordner_darf_paket_nicht_verdecken():
     assert ka.ORDNERNAME != "kubix"
+
+
+def test_installation_kommt_von_github_nicht_pypi():
+    # kubix steht nicht auf PyPI; der bloße Name würde ein fremdes Paket installieren.
+    assert ka.PIP_QUELLE.startswith("https://github.com/juchemGDG/kubix/")
+    assert ka.PIP_QUELLE.endswith(".zip")
+    from pathlib import Path
+    quelle = (Path(ka.__file__).parent / "main_window.py").read_text(encoding="utf-8")
+    assert '_run_pip(["kubix"]' not in quelle and "ka.PIP_QUELLE" in quelle

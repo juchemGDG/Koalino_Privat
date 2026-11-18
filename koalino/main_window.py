@@ -2498,14 +2498,14 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             antwort = QMessageBox.question(
                 self, "kubix installieren?",
                 "Die Lernbibliothek „kubix“ ist in diesem Python noch nicht installiert.\n\n"
-                "Jetzt installieren? (Internetverbindung nötig)",
+                "Jetzt von GitHub installieren? (Internetverbindung nötig)",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if antwort == QMessageBox.StandardButton.Yes:
                 from .micropython_dialogs import PipManagerDialog
                 dlg = PipManagerDialog(self, python_exec=python)
                 dlg.show()
-                dlg._run_pip(["kubix"], "install")
+                dlg._run_pip([ka.PIP_QUELLE], "install")
                 dlg.exec()
             return
         if not ok:

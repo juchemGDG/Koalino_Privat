@@ -1,6 +1,6 @@
 """Anbindung der Lernbibliothek „kubix“: Aufgabenliste, Vorlage + Arbeitsblatt ins Projekt.
 
-kubix ist ein eigenständiges Python-Paket (pip install kubix) und gehört nicht
+kubix ist ein eigenständiges Python-Paket (von GitHub, siehe PIP_QUELLE) und gehört nicht
 zu Koalino. Koalino spricht es nur über die Kommandozeile an
 (``python -m kubix liste`` / ``python -m kubix export <nr> <ordner>``) – so
 bleibt die Kopplung lose und die Bibliothek unabhängig weiterentwickelbar.
@@ -14,6 +14,9 @@ import tempfile
 from .config import python_env
 
 FEHLT = "fehlt"                 # kubix ist im gewählten Python nicht installiert
+# kubix steht nicht auf PyPI: immer direkt von GitHub installieren. Nie den bloßen
+# Namen „kubix“ an pip geben – sonst käme ein fremdes Paket gleichen Namens.
+PIP_QUELLE = "https://github.com/juchemGDG/kubix/archive/refs/heads/main.zip"
 ORDNERNAME = "kubix_aufgaben"   # NICHT „kubix“: ein Ordner dieses Namens würde das Paket verdecken
 
 
