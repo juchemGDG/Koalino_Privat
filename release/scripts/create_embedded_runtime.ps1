@@ -29,7 +29,7 @@ if ($Requirements) {
 
 # Gepinnte Version von python-build-standalone (per Umgebungsvariable uebersteuerbar).
 $PbsRelease = if ($env:PBS_RELEASE) { $env:PBS_RELEASE } else { "20260623" }
-$PbsPythonVersion = if ($env:PBS_PYTHON_VERSION) { $env:PBS_PYTHON_VERSION } else { "3.12.13" }
+$PbsPythonVersion = if ($env:PBS_PYTHON_VERSION) { $env:PBS_PYTHON_VERSION } else { "3.14.6" }
 
 switch ($env:PROCESSOR_ARCHITECTURE) {
     "AMD64" { $ArchTag = "x86_64" }

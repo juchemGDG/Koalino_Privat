@@ -134,7 +134,7 @@ Optionen:
 - Andere Paketliste (Standard: `release/requirements-runtime.txt`):
   - `--requirements <datei>` (Shell) bzw. `-Requirements <datei>` (PowerShell)
 - Python-Version/Release uebersteuern: Umgebungsvariablen `PBS_PYTHON_VERSION`
-  und `PBS_RELEASE` (Standard: 3.12.13 / 20260623).
+  und `PBS_RELEASE` (Standard: 3.14.6 / 20260623).
 
 Hinweise:
 

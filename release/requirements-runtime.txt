@@ -13,4 +13,6 @@ matplotlib>=3.8
 # kubix (Lernbibliothek „Würfelwelt“, Menü Python → kubix-Aufgaben) braucht pygame.
 # kubix selbst wird nicht von PyPI geholt, sondern im Build aus dem Repository
 # juchemGDG/kubix installiert (KUBIX_SRC, siehe create_embedded_runtime.*).
-pygame>=2.5
+# pygame-ce statt pygame: pygame hat keine fertigen Pakete für Python 3.14 (Runtime),
+# pygame-ce ist kompatibel („import pygame“). Nie beide installieren – gleicher Ordner.
+pygame-ce>=2.5.6

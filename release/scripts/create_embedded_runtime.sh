@@ -23,7 +23,7 @@ REQ_FILE="$ROOT_DIR/release/requirements-runtime.txt"
 
 # Gepinnte Version von python-build-standalone (per Umgebungsvariable übersteuerbar).
 PBS_RELEASE="${PBS_RELEASE:-20260623}"
-PBS_PYTHON_VERSION="${PBS_PYTHON_VERSION:-3.12.13}"
+PBS_PYTHON_VERSION="${PBS_PYTHON_VERSION:-3.14.6}"
 
 FORCE=0
 SKIP_REQUIREMENTS=0
@@ -44,7 +44,7 @@ Optionen:
 
 Umgebungsvariablen:
   PBS_RELEASE          Release-Tag von python-build-standalone (Standard: 20260623)
-  PBS_PYTHON_VERSION   CPython-Version (Standard: 3.12.13)
+  PBS_PYTHON_VERSION   CPython-Version (Standard: 3.14.6)
 
 Beispiele:
   bash release/scripts/create_embedded_runtime.sh --force
