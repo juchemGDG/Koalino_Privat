@@ -92,6 +92,46 @@ class EditorTab:
         return "Unbenannt"
 
 
+class _SaveAsDialog(QFileDialog):
+    """„Speichern als“-Dialog, der gleichnamige Ordner nicht mit Dateien verwechselt.
+
+    Tippt man im Qt-Dialog einen Namen ohne Endung ein und gibt es im Ordner
+    bereits einen Unterordner gleichen Namens, öffnet Qt beim Bestätigen nur
+    diesen Ordner – gespeichert wird nichts. Hier wird in dem Fall die Endung
+    des gewählten Filters (z. B. „.py“) angehängt, sodass die Datei neben dem
+    Ordner gespeichert wird. Qt fragt dann bei Bedarf selbst nach dem Überschreiben.
+    """
+
+    def accept(self):
+        edit = self.findChild(QLineEdit, "fileNameEdit")
+        name = edit.text().strip() if edit is not None else ""
+        m = re.search(r"\(\*(\.\w+)", self.selectedNameFilter())
+        if name and m and not os.path.splitext(name)[1]:
+            target = os.path.join(self.directory().absolutePath(), name)
+            if os.path.isdir(target):
+                edit.setText(name + m.group(1))
+        super().accept()
+
+
+def _scan_ports_qt() -> list | None:
+    """Port-Liste über QSerialPortInfo; None, wenn QtSerialPort fehlt."""
+    try:
+        from PyQt6.QtSerialPort import QSerialPortInfo
+    except ImportError:
+        return None
+    try:
+        ports = [(p.portName(), p.description() or p.portName())
+                 for p in QSerialPortInfo.availablePorts()]
+    except Exception:
+        return None
+    # Gleiche Reihenfolge wie bisher (COM3 vor COM11).
+    def _key(dt):
+        d = dt[0]
+        num = d[3:] if d.upper().startswith("COM") else ""
+        return (0, int(num), d) if num.isdigit() else (1, 0, d)
+    return sorted(ports, key=_key)
+
+
 class _PortScanWorker(QThread):
     """Scannt serielle Ports in einem Hintergrund-Thread.
 
@@ -140,6 +180,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._last_run_file: str | None = None  # zuletzt gestartete Datei (für <stdin>-Tracebacks)
         self._user_stopped = False             # True wenn Lauf per Stopp-Knopf beendet
         self._port_busy = False     # verhindert gleichzeitige mpremote-Prozesse
+        self._device_cmd_busy = False  # Datei-Vorgang im Controller-Panel läuft
         self._cfg = AppSettings()   # alle Einstellungen (Standardwerte; _load_persistent_settings liest QSettings)
         # Fehlersuche (Konsole, Fehlerprotokoll, Hilfe) immer nach dem Cheatsheet Klasse 8/9 –
         # für die SuS einfacher; die Daten für 10/KS bleiben in debug_guide erhalten.
@@ -657,6 +698,13 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._console.action_requested.connect(self._on_console_action)
         self._device_panel.refresh_started.connect(self._on_device_refresh_start)
         self._device_panel.refresh_done.connect(self._on_device_refresh_done)
+        self._device_panel.busy_changed.connect(
+            lambda busy: setattr(self, "_device_cmd_busy", busy))
+        self._device_panel.set_port_guard(
+            program_running=self._device_program_running,
+            stop_program=self._stop_program,
+            port_busy_elsewhere=lambda: self._port_busy,
+        )
         self._device_panel.firmware_info.connect(
             lambda info: self._console.append_success(f"✓  MicroPython {info}\n")
         )
@@ -741,7 +789,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     # ──────────────────────────────────────────────────────────────────────
     def _acquire_port(self) -> bool:
         """True wenn Port frei war und jetzt reserviert wird, sonst False."""
-        if self._port_busy:
+        if self._port_busy or self._device_cmd_busy:
             self._console.append_error(
                 "⚠  Port wird gerade verwendet. Bitte kurz warten.\n"
             )
@@ -751,6 +799,11 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
 
     def _release_port(self):
         self._port_busy = False
+
+    def _device_program_running(self) -> bool:
+        """Läuft gerade ein Programm auf dem Controller (hält den Port offen)?"""
+        proc = self._process
+        return isinstance(proc, MicroPythonRunner) and proc.isRunning()
 
     def _retire_process(self):
         """Alten self._process sicher aufbewahren bis QThread.finished feuert.
@@ -984,7 +1037,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         if not tab:
             return
         start_dir = self._cfg.sketchbook if os.path.isdir(self._cfg.sketchbook) else str(Path.home())
-        dlg = QFileDialog(
+        dlg = _SaveAsDialog(
             self,
             "Speichern als",
             start_dir,
@@ -1424,6 +1477,13 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             # MicroPython: Raw-REPL über pyserial (stdin-Forwarding)
             port = self._get_serial_port()
             if not port:
+                return
+            if self._port_busy or self._device_cmd_busy:
+                # Unter Windows kann nur ein Prozess den COM-Port öffnen – ein
+                # gleichzeitiger Start würde mit „Zugriff verweigert“ scheitern.
+                self._console.append_error(
+                    "⚠  Der Controller ist gerade beschäftigt (Dateiliste, Download "
+                    "oder Upload). Bitte einen Moment warten und erneut starten.\n")
                 return
             self._process = MicroPythonRunner(port, run_file)
         self._process.output.connect(self._on_process_output)
@@ -2667,6 +2727,20 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         """
         if self._port_scan_busy:
             return   # vorheriger Scan läuft noch – Ergebnis abwarten
+        # Nicht scannen, solange ein Dialog offen ist oder der Port gerade für
+        # einen Datei-Vorgang gebraucht wird. Unter Windows stürzte Koalino
+        # sonst gelegentlich im Port-Scan ab (access violation im Absturzprotokoll,
+        # z. B. während des „Speichern unter“-Dialogs beim CSV-Download).
+        if self._device_cmd_busy or QApplication.activeModalWidget() is not None:
+            return
+        if sys.platform == "win32":
+            ports = _scan_ports_qt()
+            if ports is not None:
+                # Qt liest die Port-Liste nativ (C++) und schnell genug für den
+                # UI-Thread – kein ctypes-Zugriff auf die SetupAPI aus einem
+                # Hintergrund-Thread wie bei pyserials comports().
+                self._apply_port_scan(ports)
+                return
         worker = getattr(self, "_port_scan_worker", None)
         if worker is None:
             worker = _PortScanWorker()

@@ -92,6 +92,7 @@ a = Analysis(
         'PyQt6.QtWebEngineCore',
         'PyQt6.Qsci',
         'PyQt6.QtPrintSupport',   # PDF-Export des Fehlerprotokolls
+        'PyQt6.QtSerialPort',     # Port-Scan unter Windows (main_window._scan_ports_qt)
         'mpremote',
         'mpremote.main',
         'esptool',

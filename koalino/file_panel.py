@@ -308,6 +308,9 @@ class DeviceListWorker(QThread):
         if "could not enter raw repl" in low or "raw repl" in low:
             return ("Controller gerade beschäftigt – bitte ↻ erneut versuchen "
                     "(läuft noch ein Programm?).")
+        if "access is denied" in low or "zugriff verweigert" in low or "permissionerror" in low:
+            return ("Der Port ist gerade belegt (läuft noch ein Programm oder ein anderer "
+                    "Vorgang?). Bitte kurz warten und erneut versuchen.")
         if "no device" in low or "failed to access" in low or "could not open" in low:
             return "Kein Controller gefunden. Ist das Gerät angeschlossen?"
         # Nur die letzte, aussagekräftige Zeile zeigen statt des ganzen Tracebacks
@@ -389,24 +392,59 @@ class _DeviceCmdWorker(QThread):
         # damit ein hängender Netzwerkpfad (Schulserver) die Oberfläche nicht blockiert.
         self._copy_to = copy_to
 
+    # Fehlerbilder, bei denen der Port nur kurz belegt ist. Unter Windows ist ein
+    # COM-Port exklusiv: Solange ein anderer Prozess (Dateiliste, gerade beendeter
+    # Programmlauf) ihn offen hat oder Windows ihn nach dem Schließen noch nicht
+    # freigegeben hat, scheitert das Öffnen mit „Zugriff verweigert“. Auf dem Mac
+    # dürfen mehrere Prozesse denselben Port öffnen – dort tritt das nicht auf.
+    _TRANSIENT = ("could not enter raw repl", "raw repl", "access is denied",
+                  "zugriff verweigert", "permissionerror", "could not open port",
+                  "failed to access", "in use", "semaphore", "writefile failed",
+                  "readfile failed", "clearcommerror")
+    _ATTEMPTS = 4
+
     def run(self):
-        try:
-            r = subprocess.run(
-                self._args, capture_output=True, text=True, timeout=self._timeout,
-            )
+        import time
+        from . import crash_log
+        crash_log.note(f"Geräte-Befehl: {' '.join(self._args[-3:])[:120]}")
+        err = ""
+        for attempt in range(self._ATTEMPTS):
+            try:
+                r = subprocess.run(
+                    self._args, capture_output=True, text=True, timeout=self._timeout,
+                )
+            except subprocess.TimeoutExpired:
+                # Kein erneuter Versuch: dauert es einmal zu lange, dauert es wieder so lange.
+                crash_log.note(f"Geräte-Befehl: Zeitlimit {self._timeout}s überschritten")
+                self.done.emit(False, (
+                    f"Der Controller hat nicht innerhalb von {self._timeout} s geantwortet.\n\n"
+                    "Läuft noch ein Programm auf dem Controller? Dann zuerst stoppen. "
+                    "Sonst den Controller kurz aus- und wieder einstecken und erneut versuchen."))
+                return
+            except Exception as e:
+                self.done.emit(False, str(e))
+                return
             if r.returncode == 0:
-                if self._copy_to:
-                    try:
-                        shutil.copyfile(*self._copy_to)
-                    except OSError as e:
-                        self.done.emit(False, f"Speichern auf {self._copy_to[1]} nicht möglich "
-                                              f"(Server nicht erreichbar?): {e}")
-                        return
-                self.done.emit(True, "")
-            else:
-                self.done.emit(False, (r.stderr or "").strip() or "Befehl fehlgeschlagen")
-        except Exception as e:
-            self.done.emit(False, str(e))
+                break
+            err = (r.stderr or r.stdout or "").strip() or "Befehl fehlgeschlagen"
+            low = err.lower()
+            if attempt < self._ATTEMPTS - 1 and any(t in low for t in self._TRANSIENT):
+                crash_log.note(f"Geräte-Befehl: Port belegt, neuer Versuch ({attempt + 1})")
+                time.sleep(1.0 + 0.5 * attempt)
+                continue
+            crash_log.note("Geräte-Befehl: fehlgeschlagen")
+            self.done.emit(False, DeviceListWorker._friendly_error(err))
+            return
+
+        crash_log.note("Geräte-Befehl: fertig")
+        if self._copy_to:
+            try:
+                shutil.copyfile(*self._copy_to)
+            except OSError as e:
+                self.done.emit(False, f"Speichern auf {self._copy_to[1]} nicht möglich "
+                                      f"(Server nicht erreichbar?): {e}")
+                return
+        self.done.emit(True, "")
 
 
 class DeviceFilePanel(QWidget):
@@ -420,11 +458,15 @@ class DeviceFilePanel(QWidget):
     firmware_info       = pyqtSignal(str)   # Firmware-Version an main_window weiterleiten
     # (lokale Dateien/Ordner, Zielordner auf dem Controller) – Mehrfach-Upload
     upload_requested    = pyqtSignal(list, str)
+    # True, solange ein Datei-Vorgang (Download, Löschen …) den Port braucht –
+    # das Hauptfenster pausiert dann Port-Scan und Programmstart.
+    busy_changed        = pyqtSignal(bool)
 
     # Zusätzliche Datenrollen für Listeneinträge
     _ROLE_NAME   = Qt.ItemDataRole.UserRole
     _ROLE_IS_DIR = Qt.ItemDataRole.UserRole + 1
     _ROLE_IS_UP  = Qt.ItemDataRole.UserRole + 2
+    _ROLE_SIZE   = Qt.ItemDataRole.UserRole + 3
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -434,7 +476,22 @@ class DeviceFilePanel(QWidget):
         self._retired_workers: list = []
         self._auto_retries = 0
         self._cmd_busy = False   # es läuft gerade eine Geräte-Operation
+        # Vom Hauptfenster gesetzt: läuft gerade ein Programm auf dem Controller /
+        # Programm stoppen / ist der Port anderweitig (Upload, Flashen …) belegt.
+        self._program_running = lambda: False
+        self._stop_program = lambda: None
+        self._port_busy_elsewhere = lambda: False
         self._setup_ui()
+
+    def set_port_guard(self, program_running, stop_program, port_busy_elsewhere):
+        """Verbindet das Panel mit der Port-Verwaltung des Hauptfensters."""
+        self._program_running = program_running
+        self._stop_program = stop_program
+        self._port_busy_elsewhere = port_busy_elsewhere
+
+    def is_busy(self) -> bool:
+        """Belegt das Panel gerade den Port (Dateiliste oder Datei-Vorgang)?"""
+        return self._cmd_busy or (self._worker is not None and self._worker.isRunning())
 
     def _setup_ui(self):
         self.setMinimumWidth(180)
@@ -529,6 +586,11 @@ class DeviceFilePanel(QWidget):
             self._status_lbl.setText("(kein Gerät verbunden)")
             self._status_lbl.setVisible(True)
             return
+        # Läuft gerade ein Download/Löschen o. Ä., die Liste erst danach abrufen –
+        # zwei mpremote-Prozesse am selben Port scheitern unter Windows.
+        if self._cmd_busy:
+            QTimer.singleShot(700, lambda p=port: self.refresh(p) if p == self._port else None)
+            return
         # Bereits angezeigte Dateien NICHT sofort löschen – erst beim Ergebnis
         # ersetzen. So bleibt die Liste bei einer kurzen Störung erhalten.
 
@@ -598,6 +660,7 @@ class DeviceFilePanel(QWidget):
             item = QListWidgetItem(label)
             item.setData(self._ROLE_NAME, name)
             item.setData(self._ROLE_IS_DIR, is_dir)
+            item.setData(self._ROLE_SIZE, int(size) if size.isdigit() else -1)
             self._list.addItem(item)
 
         if not files and not self._cwd:
@@ -741,12 +804,35 @@ class DeviceFilePanel(QWidget):
             event.acceptProposedAction()
             self.upload_requested.emit(paths, self._cwd)
 
+    def _transfer_timeout(self, name: str) -> int:
+        """Zeitlimit für das Herunterladen einer Datei – abhängig von ihrer Größe.
+
+        mpremote liest die Datei in kleinen Stücken, jedes mit eigenem Hin und
+        Zurück über die serielle Leitung. Unter Windows (CP210x/CH340-Treiber)
+        ist das deutlich langsamer als auf dem Mac – Messdaten-CSVs von einigen
+        zehn KB brauchen dort leicht länger als die früheren festen 15 s.
+        Gerechnet wird vorsichtig mit 1 KB/s.
+        """
+        size = -1
+        for i in range(self._list.count()):
+            it = self._list.item(i)
+            if it.data(self._ROLE_NAME) == name and not it.data(self._ROLE_IS_DIR):
+                size = it.data(self._ROLE_SIZE)
+                break
+        if size is None or size < 0:
+            return 60
+        return int(min(900, 20 + size / 1000))
+
     def _run_device_cmd(self, args: list[str], on_done, timeout: int = 15, copy_to: tuple | None = None):
         """Startet einen Geräte-Befehl im Hintergrund (UI bleibt bedienbar).
 
         ``on_done(ok, fehlermeldung)`` wird nach Abschluss im GUI-Thread
         aufgerufen. Parallel laufende Operationen werden abgewiesen, damit
         sich nicht zwei mpremote-Prozesse denselben Port streitig machen.
+
+        Unter Windows kann ein COM-Port nur von EINEM Prozess geöffnet werden.
+        Darum wird vor dem Start gewartet, bis die Dateiliste fertig ist, und ein
+        noch laufendes Programm muss erst gestoppt werden.
         """
         if self._cmd_busy:
             QMessageBox.information(
@@ -754,18 +840,48 @@ class DeviceFilePanel(QWidget):
                 "Es läuft noch ein Vorgang auf dem Controller – bitte kurz warten.",
             )
             return
+        if self._program_running():
+            reply = QMessageBox.question(
+                self, "Programm läuft noch",
+                "Auf dem Controller läuft noch ein Programm – solange ist die "
+                "Verbindung belegt.\n\nProgramm jetzt stoppen und fortfahren?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+            self._stop_program()
         self._cmd_busy = True
         self._btn_refresh.setEnabled(False)
+        self.busy_changed.emit(True)
 
         def _finished(ok: bool, err: str):
             self._cmd_busy = False
             self._btn_refresh.setEnabled(True)
+            self.busy_changed.emit(False)
             on_done(ok, err)
 
-        worker = _DeviceCmdWorker(args, timeout, copy_to)
-        worker.done.connect(_finished)
-        retain_thread(self._retired_workers, worker)
-        worker.start()
+        def _start():
+            worker = _DeviceCmdWorker(args, timeout, copy_to)
+            worker.done.connect(_finished)
+            retain_thread(self._retired_workers, worker)
+            worker.start()
+
+        # Warten, bis Dateiliste, Programmlauf und andere Vorgänge den Port
+        # freigegeben haben (höchstens ~20 s, danach trotzdem versuchen – der
+        # Worker wiederholt bei „Port belegt“ selbst noch ein paar Mal).
+        waited = {"ms": 0}
+
+        def _wait_then_start():
+            list_running = self._worker is not None and self._worker.isRunning()
+            blocked = list_running or self._program_running() or self._port_busy_elsewhere()
+            if blocked and waited["ms"] < 20000:
+                waited["ms"] += 200
+                QTimer.singleShot(200, _wait_then_start)
+                return
+            # Windows gibt einen eben geschlossenen COM-Port nicht sofort frei.
+            QTimer.singleShot(300 if waited["ms"] else 0, _start)
+
+        _wait_then_start()
 
     def _open_file(self, name: str):
         if not self._port or not name:
@@ -787,7 +903,7 @@ class DeviceFilePanel(QWidget):
         self._run_device_cmd(
             [*tool_command("mpremote"), "connect", self._port,
              "cp", f":{remote}", tmp_path],
-            _done, timeout=15,
+            _done, timeout=self._transfer_timeout(name),
         )
 
     def _save_file_as(self, name: str):
@@ -795,12 +911,19 @@ class DeviceFilePanel(QWidget):
             return
 
         start_path = os.path.join(str(Path.home()), os.path.basename(name))
-        target_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Datei vom Controller speichern",
-            start_path,
-            "Alle Dateien (*)",
-        )
+        # Während der (unter Windows nativen) Dateiauswahl keinen Port-Scan im
+        # Hintergrund laufen lassen – beides zusammen führte auf Schulrechnern zu
+        # Abstürzen (access violation, siehe Absturzprotokoll).
+        self.busy_changed.emit(True)
+        try:
+            target_path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Datei vom Controller speichern",
+                start_path,
+                "Alle Dateien (*)",
+            )
+        finally:
+            self.busy_changed.emit(self._cmd_busy)
         if not target_path:
             return
 
@@ -820,7 +943,7 @@ class DeviceFilePanel(QWidget):
         self._run_device_cmd(
             [*tool_command("mpremote"), "connect", self._port,
              "cp", f":{self._remote_path(name)}", tmp_path],
-            _done, timeout=15, copy_to=(tmp_path, target_path),
+            _done, timeout=self._transfer_timeout(name), copy_to=(tmp_path, target_path),
         )
 
     def _delete_file(self, name: str):
