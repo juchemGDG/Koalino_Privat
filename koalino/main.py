@@ -230,9 +230,9 @@ def main():
 
     app = QApplication(sys.argv)
     _install_exception_hook()
-    app.setApplicationName("Koalino")
-    app.setOrganizationName("NIT")
-    from .config import migrate_legacy_data
+    from .config import migrate_legacy_data, SETTINGS_ORG, SETTINGS_APP
+    app.setApplicationName(SETTINGS_APP)
+    app.setOrganizationName(SETTINGS_ORG)
     migrate_legacy_data()
     # Oberflächen-Schriftgröße (Einstellungen → Design); muss vor dem Bauen
     # jedes Widgets/Stylesheets aktiv sein.

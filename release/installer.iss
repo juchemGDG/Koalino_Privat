@@ -14,7 +14,7 @@
 #endif
 
 #define AppName "Koalino"
-#define AppPublisher "NIT"
+#define AppPublisher "Koalino"
 #define AppExeName "Koalino.exe"
 
 [Setup]
@@ -30,6 +30,11 @@ VersionInfoVersion={#AppVersionNumeric}
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
+; Die AppId stammt noch aus NIT_Code-Zeiten. Ohne diese beiden Zeilen nimmt
+; Inno Setup den alten Ordner (...\Programs\NIT_Code) und die alte
+; Startmenue-Gruppe wieder. Aufgeraeumt wird der alte Ordner unten in [Code].
+UsePreviousAppDir=no
+UsePreviousGroup=no
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName} {#AppVersion}
@@ -53,6 +58,12 @@ Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "associatepy"; Description: "Python-Dateien (.py) mit {#AppName} oeffnen"; Flags: unchecked
 
+[InstallDelete]
+; Ueberbleibsel der Vorgaenger-Version NIT_Code (Verknuepfungen, Programmordner).
+Type: files; Name: "{userdesktop}\NIT_Code.lnk"
+Type: filesandordirs; Name: "{userprograms}\NIT_Code"
+Type: filesandordirs; Name: "{localappdata}\Programs\NIT_Code"
+
 [Files]
 Source: "..\dist\{#AppName}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
@@ -71,3 +82,30 @@ Root: HKCU; Subkey: "Software\Classes\{#AppName}.pyfile\shell\open\command"; Val
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F4D2A1C-7B3E-4C9A-9D2F-1E5A6B7C8D90}_is1';
+
+var
+  OldAppDir: String;
+
+{ Vor der Installation merken, wo die Vorgaenger-Version lag (gleiche AppId). }
+function InitializeSetup(): Boolean;
+begin
+  OldAppDir := '';
+  RegQueryStringValue(HKCU, UninstKey, 'Inno Setup: App Path', OldAppDir);
+  Result := True;
+end;
+
+{ Lag die alte Version in einem NIT_Code-Ordner ausserhalb des Standardpfads,
+  wird dieser nach erfolgreicher Installation entfernt. Nur Ordner, deren Name
+  "NIT_Code" enthaelt und die nicht der neue Installationsordner sind. }
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and (OldAppDir <> '') then
+    if (Pos('nit_code', Lowercase(ExtractFileName(RemoveBackslash(OldAppDir)))) > 0)
+       and (CompareText(RemoveBackslash(OldAppDir), RemoveBackslash(ExpandConstant('{app}'))) <> 0)
+       and DirExists(OldAppDir) then
+      DelTree(OldAppDir, True, True, True);
+end;

@@ -319,7 +319,7 @@ def tool_command(module: str) -> list[str]:
 
 
 APP_NAME = "Koalino"
-APP_VERSION = "1.15.9"
+APP_VERSION = "1.15.10"
 
 
 def dev_tools_enabled() -> bool:
@@ -412,6 +412,11 @@ SUPPORTED_BOARDS = {
     },
 }
 
+# Name für QSettings (Windows-Registry HKCU\Software\Koalino, Linux ~/.config/Koalino).
+SETTINGS_ORG = "Koalino"
+SETTINGS_APP = "Koalino"
+
+
 def _user_config_dir() -> Path:
     """Plattformabhängiges, nutzerspezifisches Konfigverzeichnis für Koalino."""
     if sys.platform == "win32":
@@ -426,29 +431,70 @@ def _user_config_dir() -> Path:
 def migrate_legacy_data() -> None:
     """Übernimmt Konfig und Einstellungen aus der Zeit, als das Programm NIT_Code hieß.
 
-    Läuft bei jedem Start, ist aber nach der ersten Übernahme ein No-op: Ordner
-    werden nur kopiert, wenn der neue noch fehlt; QSettings-Werte nur, wenn der
-    neue Speicher noch leer ist. Die alten Daten bleiben unangetastet.
+    Läuft bei jedem Start, ist aber nach der ersten Übernahme ein No-op:
+    - Konfigordner ``nit_code`` → ``koalino`` (kopiert, falls der neue fehlt),
+      danach wird der alte Ordner entfernt, damit nichts mehr „NIT_Code“ heißt.
+    - QSettings aus „NIT/NIT_Code“ bzw. „NIT/Koalino“ (bis 1.15) → „Koalino/Koalino“,
+      nur wenn der neue Speicher noch leer ist; die alten Einträge werden geleert.
     """
     import shutil
     try:
         new_dir = _user_config_dir()
         old_dir = new_dir.parent / "nit_code"
-        if old_dir.is_dir() and not new_dir.exists():
-            shutil.copytree(old_dir, new_dir)
+        if old_dir.is_dir():
+            if not new_dir.exists():
+                shutil.copytree(old_dir, new_dir)
+            if new_dir.is_dir():
+                shutil.rmtree(old_dir, ignore_errors=True)
     except OSError:
         pass
     try:
         from PyQt6.QtCore import QSettings
-        neu = QSettings("NIT", "Koalino")
-        if not neu.allKeys():
-            alt = QSettings("NIT", "NIT_Code")
-            for key in alt.allKeys():
-                neu.setValue(key, alt.value(key))
-            neu.sync()
+        neu = QSettings(SETTINGS_ORG, SETTINGS_APP)
+        for org, app in (("NIT", "Koalino"), ("NIT", "NIT_Code")):
+            alt = QSettings(org, app)
+            keys = alt.allKeys()
+            if not keys:
+                continue
+            if not neu.allKeys():
+                for key in keys:
+                    neu.setValue(key, alt.value(key))
+                neu.sync()
+            alt.clear()
+            alt.sync()
+        _remove_legacy_settings_store()
     except Exception as exc:
         from . import crash_log
         crash_log.note(f"Übernahme alter NIT_Code-Einstellungen fehlgeschlagen: {exc}")
+
+
+def _remove_legacy_settings_store() -> None:
+    """Entfernt die (inzwischen leeren) alten QSettings-Ablagen unter „NIT“.
+
+    Windows: Registry-Schlüssel HKCU\\Software\\NIT\\… ; Linux/macOS: die leeren
+    Dateien NIT/NIT_Code.conf bzw. com.nit.*.plist. Fremde Inhalte bleiben stehen.
+    """
+    from PyQt6.QtCore import QSettings
+    if sys.platform == "win32":
+        import winreg
+        for sub in (r"Software\NIT\NIT_Code", r"Software\NIT\Koalino", r"Software\NIT"):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)   # nur leere Schlüssel
+            except OSError:
+                pass
+        return
+    for app in ("NIT_Code", "Koalino"):
+        alt = QSettings("NIT", app)
+        if alt.allKeys():
+            continue
+        path = Path(alt.fileName())
+        try:
+            if path.is_file():
+                path.unlink()
+            if path.parent.name == "NIT" and not any(path.parent.iterdir()):
+                path.parent.rmdir()
+        except OSError:
+            pass
 
 # Chatbots (eingebettete Web-Seiten; Auswahl in Einstellungen → Chatbot).
 # Ein lokaler Ollama-Tutor war bis 1.14 enthalten, hat sich im Schulbetrieb aber

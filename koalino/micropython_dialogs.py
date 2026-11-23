@@ -1331,7 +1331,7 @@ class IpadDeployWorker(QThread):
         ``from nitbw_xxx import ...`` importieren.
         """
         import shutil, tempfile
-        tmp = tempfile.mkdtemp(prefix="nit_lib_")
+        tmp = tempfile.mkdtemp(prefix="koalino_lib_")
         try:
             files, quelle = [], ""
             self.log.emit("Lade aktuelle nitbw_-Bibliotheken von GitHub ...\n")
@@ -1554,7 +1554,7 @@ class _LibListWorker(QThread):
 
     def run(self):
         import tempfile
-        tmp = tempfile.mkdtemp(prefix="nit_lib_")
+        tmp = tempfile.mkdtemp(prefix="koalino_lib_")
         try:
             root = download_lib_repo(tmp)
             self.result.emit(list_lib_entries(root), tmp, "GitHub")

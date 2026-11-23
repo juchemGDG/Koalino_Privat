@@ -2197,15 +2197,79 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     # ──────────────────────────────────────────────────────────────────────
     def _upload_to_device(self):
         tab = self._current_tab()
-        if not tab or not tab.filepath:
-            self._save_file_as()
-            tab = self._current_tab()
-            if not tab or not tab.filepath:
-                return
-        else:
-            self._do_save(tab, tab.filepath, silent=True)
-
+        if not tab:
+            return
+        if not tab.filepath:
+            # Neues, nie gespeichertes Programm: direkt auf den Controller,
+            # ohne Umweg über „Speichern als“ auf dem Rechner.
+            self._upload_unsaved_tab(tab)
+            return
+        self._do_save(tab, tab.filepath, silent=True)
         self._upload_local_file_to_device(tab.filepath)
+
+    def _upload_unsaved_tab(self, tab: EditorTab):
+        """Lädt ein noch nie gespeichertes Programm direkt auf den Controller.
+
+        Danach ist der Tab eine Controller-Datei (wie beim Öffnen aus der
+        Controller-Ansicht): Strg+S speichert direkt dorthin. Eine Kopie auf dem
+        Rechner ist optional (Datei → Speichern als …).
+        """
+        port = self._get_serial_port()
+        if not port:
+            return
+        self._console.append_info("↑  Ermittle Zielordner auf dem Controller …\n")
+        worker = DeviceListWorker(port)
+        worker.result.connect(lambda files: self._continue_unsaved_upload(tab, port, files))
+        worker.error.connect(lambda _msg: self._continue_unsaved_upload(tab, port, []))
+        self._track_aux_worker(worker)
+        worker.start()
+
+    def _continue_unsaved_upload(self, tab: EditorTab, port: str, files: list):
+        if tab not in self._tabs:
+            return
+        folder = self._choose_device_folder([n for n, _s, is_dir in files if is_dir])
+        if folder is None:
+            return
+        name, ok = self._ask_text_input(
+            "Name auf dem Controller",
+            "Unter welchem Namen soll das Programm auf dem Controller liegen?\n\n"
+            "Tipp: „main.py“ startet automatisch, sobald der Controller Strom bekommt.\n"
+            "Auf diesem Rechner muss nichts gespeichert werden – eine Kopie\n"
+            "geht jederzeit über „Datei → Speichern als …“.",
+            "programm.py",
+        )
+        name = name.strip().replace("\\", "/").split("/")[-1]
+        if not ok or not name:
+            return
+        if "." not in name:
+            name += ".py"
+        remote = f"{folder}/{name}" if folder else name
+        root_files = {n for n, _s, is_dir in files if not is_dir}
+        if not folder and name in root_files and QMessageBox.question(
+            self, "Überschreiben?",
+            f'Auf dem Controller gibt es schon „{name}“. Ersetzen?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+
+        # Lokale Arbeitskopie im selben Zwischenordner wie geöffnete Controller-Dateien.
+        from .file_panel import _download_dir
+        local = os.path.join(_download_dir(), *remote.split("/"))
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        tab.filepath = local
+        tab.editor.set_filepath(local)
+        self._mark_device_tab(tab, port, remote)
+        self._do_save(tab, local, silent=True)
+
+        if folder:
+            # Zielordner anlegen (EEXIST egal), dann wie Strg+S übertragen.
+            mkdir_proc = ProcessRunner(
+                [*tool_command("mpremote"), "connect", port, "mkdir", f":{folder}"])
+            mkdir_proc.finished_run.connect(lambda *_: self._save_tab_to_device(tab))
+            self._track_aux_worker(mkdir_proc)
+            mkdir_proc.start()
+        else:
+            self._save_tab_to_device(tab)
 
     def _upload_local_file_to_device(self, local_path: str):
         if not local_path or not os.path.isfile(local_path):
