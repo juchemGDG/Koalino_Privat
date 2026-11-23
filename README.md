@@ -32,6 +32,7 @@ Downloads & Releases: https://github.com/juchemGDG/Koalino
 | **Dateibaum** | Ordner/Dateien verwalten, neue Dateien erstellen; die Controller-Ansicht zeigt zusätzlich den freien Speicher des Boards (Warnung, wenn er knapp wird) |
 | **Designs & Farbschemata** | Vier Oberflächen-Designs (modern hell/dunkel, klassisch hell, hoher Kontrast) und zehn Code-Farbschemata (u. a. Eclipse, Thonny, IDLE, Okabe-Ito für Farbenblinde), umschaltbar in den Einstellungen |
 | **Debugging-Landkarte** | Stände jedes Programmlaufs (✓/✗) mit „Zurück zum letzten funktionierenden Stand“, Kontrollpunkte, Fehlerprotokoll neben dem Programm, Absturzprotokoll |
+| **Aktualisieren** | Hilfe → „Auf die neueste Version aktualisieren“ prüft, ob es eine neue Version gibt, lädt das passende Paket und startet Koalino aktualisiert neu (Windows-Setup, macOS, Linux); eigene Programme und Einstellungen bleiben erhalten |
 
 ---
 

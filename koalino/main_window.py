@@ -398,6 +398,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._add_action(m_help, "🐞  Fehler melden …", self._report_bug)
         self._add_action(m_help, "🧯  Absturzprotokoll anzeigen …", self._show_crash_log)
         m_help.addSeparator()
+        self._add_action(m_help, "⬆  Auf die neueste Version aktualisieren …", self._check_for_update)
         self._add_action(m_help, f"Über {APP_NAME}", self._show_about)
 
     def _add_action(self, menu, label: str, slot, shortcut: str | None = None):
@@ -2998,6 +2999,142 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             '<a href="https://github.com/juchemGDG/Koalino/blob/main/docs/datenschutz.md">'
             'docs/datenschutz.md</a>.</p>')
         box.exec()
+
+    # ── Hilfe → Auf die neueste Version aktualisieren ─────────────────────────
+    def _check_for_update(self):
+        if getattr(self, "_update_busy", False):
+            return
+        self._update_busy = True
+        self.statusBar().showMessage("Suche nach einer neuen Version …")
+        from .update_workers import UpdateCheckWorker
+        worker = UpdateCheckWorker(self)
+        worker.done.connect(self._on_update_checked)
+        retain_thread(self._aux_workers, worker)
+        worker.start()
+
+    def _on_update_checked(self, info, error: str):
+        from . import updater
+        from PyQt6.QtGui import QDesktopServices
+        from PyQt6.QtCore import QUrl
+        self.statusBar().clearMessage()
+        self._update_busy = False
+        title = "Aktualisieren"
+        if info is None:
+            QMessageBox.warning(
+                self, title,
+                "Die neueste Version konnte nicht abgefragt werden.\n"
+                "Bitte die Internetverbindung prüfen.\n\n"
+                f"Details: {error}")
+            return
+        if not updater.is_newer(info.version):
+            QMessageBox.information(
+                self, title,
+                f"{APP_NAME} {APP_VERSION} ist die neueste Version.")
+            return
+
+        kind = updater.install_kind()
+        asset = updater.asset_for(kind)
+        notes = info.notes.strip()
+        if len(notes) > 1500:
+            notes = notes[:1500].rstrip() + " …"
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"<b>{APP_NAME} {info.version}</b> ist verfügbar "
+                    f"(installiert: {APP_VERSION}).")
+        if notes:
+            box.setDetailedText(notes)
+        url = info.assets.get(asset) if asset else None
+        if url is None:
+            reason = {
+                updater.SOURCE: "Koalino läuft aus dem Quellcode – dort per "
+                                "„git pull“ aktualisieren oder das Paket laden.",
+                updater.WIN_PORTABLE: "Diese Koalino-Version ist die portable "
+                                      "ZIP-Fassung und kann sich nicht selbst ersetzen.",
+                updater.LINUX_RO: "Der Programmordner ist nicht beschreibbar.",
+            }.get(kind, "Für dieses System gibt es kein passendes Paket.")
+            box.setInformativeText(reason + "\n\nDownload-Seite im Browser öffnen?")
+            box.setStandardButtons(QMessageBox.StandardButton.Open
+                                   | QMessageBox.StandardButton.Cancel)
+            if box.exec() == QMessageBox.StandardButton.Open:
+                QDesktopServices.openUrl(QUrl(info.page_url))
+            return
+        size_mb = info.sizes.get(asset, 0) / 1_000_000
+        if kind == updater.MACOS_DMG:
+            hint = ("Das Paket (ca. {:.0f} MB) wird geladen und geöffnet. Danach "
+                    "Koalino beenden und die App in den Programme-Ordner ziehen.")
+        else:
+            hint = ("Das Paket (ca. {:.0f} MB) wird geladen. Danach wird Koalino "
+                    "beendet, aktualisiert und neu gestartet. Eigene Programme und "
+                    "Einstellungen bleiben erhalten.")
+        box.setInformativeText(hint.format(size_mb) + "\n\nJetzt aktualisieren?")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes
+                               | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        self._download_update(url, asset, kind, info)
+
+    def _download_update(self, url: str, asset: str, kind: str, info):
+        from PyQt6.QtWidgets import QProgressDialog
+        self._update_busy = True
+        dlg = QProgressDialog(f"Lade {APP_NAME} {info.version} …", "Abbrechen", 0, 100, self)
+        dlg.setWindowTitle("Aktualisieren")
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setValue(0)
+        from .update_workers import UpdateDownloadWorker
+        worker = UpdateDownloadWorker(url, asset, kind, info.sizes.get(asset, 0), self)
+
+        def on_progress(got: int, total: int):
+            if total > 0:
+                dlg.setMaximum(100)
+                dlg.setValue(min(100, int(got * 100 / total)))
+                dlg.setLabelText(f"Lade {APP_NAME} {info.version} … "
+                                 f"{got / 1_000_000:.0f} von {total / 1_000_000:.0f} MB")
+            else:
+                dlg.setMaximum(0)
+
+        def on_status(text: str):
+            dlg.setMaximum(0)
+            dlg.setLabelText(text)
+            dlg.setCancelButton(None)
+
+        worker.progress.connect(on_progress)
+        worker.status.connect(on_status)
+        dlg.canceled.connect(worker.cancel)
+        worker.done.connect(lambda path, err: self._on_update_downloaded(dlg, kind, path, err))
+        retain_thread(self._aux_workers, worker)
+        worker.start()
+
+    def _on_update_downloaded(self, dlg, kind: str, path: str, error: str):
+        from . import updater
+        dlg.close()
+        self._update_busy = False
+        if error == "abgebrochen":
+            return
+        if error:
+            QMessageBox.warning(self, "Aktualisieren",
+                                f"Das Update konnte nicht geladen werden.\n\nDetails: {error}")
+            return
+        if kind == updater.MACOS_DMG:
+            updater.open_dmg(path)
+            return
+        # Erst beenden (fragt nach ungespeicherten Änderungen), dann austauschen.
+        if not self.close():
+            QMessageBox.information(
+                self, "Aktualisieren",
+                "Das Update wurde nicht installiert, weil Koalino weiterläuft. "
+                "Einfach erneut über Hilfe → Aktualisieren starten.")
+            return
+        try:
+            updater.launch_swap(kind, path)
+        except Exception as exc:
+            QMessageBox.warning(None, "Aktualisieren",
+                                f"Das Update konnte nicht gestartet werden.\n\nDetails: {exc}")
+        QApplication.instance().quit()
 
     def _open_settings(self):
         dlg = SettingsDialog(self, self._cfg)
