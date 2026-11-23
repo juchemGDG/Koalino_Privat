@@ -286,6 +286,14 @@ class SettingsDialog(QDialog):
         self._chk_hl.setChecked(highlight_line)
         form_ed.addRow("", self._chk_hl)
 
+        self._chk_live = QCheckBox("  Syntaxfehler schon beim Tippen markieren")
+        self._chk_live.setToolTip(
+            "Unterstreicht z. B. fehlende Doppelpunkte, offene Klammern oder falsche\n"
+            "Einrückung rot, bevor das Programm gestartet wird. Die Erklärung steht\n"
+            "unten in der Statusleiste und erscheint, wenn man mit der Maus auf die Zeile zeigt.")
+        self._chk_live.setChecked(self._initial.live_check)
+        form_ed.addRow("", self._chk_live)
+
         root.addLayout(form_ed)
         root.addSpacing(6)
 
@@ -907,6 +915,7 @@ class SettingsDialog(QDialog):
             line_numbers=self.line_numbers,
             word_wrap=self.word_wrap,
             highlight_line=self.highlight_line,
+            live_check=self._chk_live.isChecked(),
             autosave_secs=self.autosave_secs,
             python_exec=self.python_exec,
             scrollback=self.scrollback_lines,

@@ -10,7 +10,7 @@ from PyQt6.QtGui import QFileSystemModel
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTreeView,
     QPushButton, QLabel, QFileDialog, QMenu, QInputDialog,
-    QMessageBox, QListWidget, QListWidgetItem,
+    QMessageBox, QListWidget, QListWidgetItem, QProgressBar,
 )
 
 from .config import THEME, tool_command
@@ -294,6 +294,7 @@ class FilePanel(QWidget):
 class DeviceListWorker(QThread):
     result       = pyqtSignal(list)   # [(name, size_str, is_dir), ...]
     firmware_info = pyqtSignal(str)   # Firmware-Version-String
+    storage_info = pyqtSignal(object, object)   # (frei, gesamt) in Bytes; object: kein 32-Bit-Überlauf
     error        = pyqtSignal(str)
 
     def __init__(self, port: str, subdir: str = ""):
@@ -323,6 +324,12 @@ class DeviceListWorker(QThread):
             "import os, sys\n"
             "v = sys.implementation\n"
             "print('FIRMWARE:' + sys.version + ' auf ' + sys.platform)\n"
+            # Speicherbelegung des Dateisystems (fehlt z. B. auf dem micro:bit v1)
+            "try:\n"
+            "    s = os.statvfs('/')\n"
+            "    print('SPEICHER:%d|%d' % (s[0] * s[3], s[0] * s[2]))\n"
+            "except Exception:\n"
+            "    pass\n"
             f"p = {self._subdir!r}\n"
             "entries = os.listdir(p) if p else os.listdir()\n"
             "for f in sorted(entries):\n"
@@ -370,6 +377,13 @@ class DeviceListWorker(QThread):
             line = line.strip()
             if line.startswith("FIRMWARE:"):
                 self.firmware_info.emit(line[len("FIRMWARE:"):])
+            elif line.startswith("SPEICHER:"):
+                try:
+                    free, total = (int(x) for x in line[len("SPEICHER:"):].split("|"))
+                    if total > 0:
+                        self.storage_info.emit(free, total)
+                except ValueError:
+                    pass
             elif line.count("|") >= 2:
                 dir_flag, size_str, name = line.split("|", 2)
                 files.append((name.strip(), size_str.strip(), dir_flag.strip() == "1"))
@@ -537,8 +551,55 @@ class DeviceFilePanel(QWidget):
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._show_context_menu)
         layout.addWidget(self._list)
+
+        # Speicherbelegung des Controllers (aus der Dateiliste, siehe DeviceListWorker)
+        self._storage_bar = QProgressBar()
+        self._storage_bar.setRange(0, 1000)
+        self._storage_bar.setTextVisible(False)
+        self._storage_bar.setFixedHeight(5)
+        self._storage_bar.setVisible(False)
+        layout.addWidget(self._storage_bar)
+        self._storage_lbl = QLabel("")
+        self._storage_lbl.setVisible(False)
+        layout.addWidget(self._storage_lbl)
+        self._storage_low = False
         layout.addStretch()   # leerer Raum bleibt unten
         self.refresh_theme()
+
+    @staticmethod
+    def _fmt_bytes(n: int) -> str:
+        if n >= 1024 * 1024:
+            return f"{n / (1024 * 1024):.1f} MB".replace(".", ",")
+        return f"{round(n / 1024)} KB"
+
+    def _on_storage(self, free: int, total: int):
+        used = max(0, total - free)
+        self._storage_low = free < 0.1 * total or free < 32 * 1024
+        self._storage_bar.setValue(round(1000 * used / total))
+        self._storage_lbl.setText(
+            f"{'⚠ ' if self._storage_low else ''}Speicher: {self._fmt_bytes(free)} "
+            f"von {self._fmt_bytes(total)} frei")
+        self._storage_lbl.setToolTip(
+            "Fast voll – lösche nicht mehr benötigte Dateien (z. B. alte Messdaten),\n"
+            "sonst scheitern Hochladen und Speichern auf dem Controller."
+            if self._storage_low else
+            "Freier Platz im Dateisystem des Controllers (Programme, Bibliotheken, Messdaten).")
+        self._storage_bar.setVisible(True)
+        self._storage_lbl.setVisible(True)
+        self._style_storage()
+
+    def _hide_storage(self):
+        self._storage_bar.setVisible(False)
+        self._storage_lbl.setVisible(False)
+
+    def _style_storage(self):
+        color = THEME["error"] if self._storage_low else THEME["accent"]
+        self._storage_bar.setStyleSheet(
+            f"QProgressBar {{ background:{THEME['border']}; border:none; margin:0 8px; }}"
+            f"QProgressBar::chunk {{ background:{color}; }}")
+        self._storage_lbl.setStyleSheet(
+            f"color:{THEME['error'] if self._storage_low else THEME['text_dim']};"
+            " font-size:11px; padding:3px 8px 6px 8px; background:transparent;")
 
     def refresh_theme(self):
         self._dev_header.setStyleSheet(f"background:{THEME['bg_panel']};")
@@ -551,6 +612,7 @@ class DeviceFilePanel(QWidget):
             f"QPushButton:hover {{ color:{THEME['accent_hover']}; }}"
         )
         self._dev_sep.setStyleSheet(f"background:{THEME['border']};")
+        self._style_storage()
         self._status_lbl.setStyleSheet(
             f"color:{THEME['text_dim']}; font-size:11px; padding:6px;"
         )
@@ -583,6 +645,7 @@ class DeviceFilePanel(QWidget):
             self._cwd = ""
             self._list.clear()
             self._list.setVisible(False)
+            self._hide_storage()
             self._status_lbl.setText("(kein Gerät verbunden)")
             self._status_lbl.setVisible(True)
             return
@@ -605,6 +668,7 @@ class DeviceFilePanel(QWidget):
                 old.result.disconnect(self._on_result)
                 old.error.disconnect(self._on_error)
                 old.firmware_info.disconnect(self.firmware_info)
+                old.storage_info.disconnect(self._on_storage)
             except TypeError:
                 pass
             retain_thread(self._retired_workers, old)
@@ -621,6 +685,7 @@ class DeviceFilePanel(QWidget):
         worker = DeviceListWorker(port, self._cwd)
         worker.result.connect(self._on_result)
         worker.firmware_info.connect(self.firmware_info)
+        worker.storage_info.connect(self._on_storage)
         worker.error.connect(self._on_error)
         # Nur der jeweils neueste Worker meldet „fertig“. Ein abgelöster Worker
         # darf weder die Shell wieder starten (sie würde den Port belegen, während

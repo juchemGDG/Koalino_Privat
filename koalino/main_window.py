@@ -784,6 +784,13 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._status_file.setStyleSheet("background:transparent; padding:0 6px;")
         sb.addWidget(self._status_file)
 
+        # Syntaxfehler im aktuellen Tab (Prüfung beim Tippen); Klick springt zur Zeile
+        self._status_syntax = QLabel("")
+        self._status_syntax.setTextFormat(Qt.TextFormat.RichText)
+        self._status_syntax.setVisible(False)
+        self._status_syntax.linkActivated.connect(self._goto_syntax_issue)
+        sb.addWidget(self._status_syntax, 1)
+
     # ──────────────────────────────────────────────────────────────────────
     # Port-Busy-Verwaltung (verhindert parallele mpremote-Prozesse)
     # ──────────────────────────────────────────────────────────────────────
@@ -849,6 +856,9 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
 
         tab.editor.set_context_actions(self._editor_context_actions())
         tab.editor.breakpoints_changed.connect(lambda t=tab: self._on_breakpoints_changed(t))
+        tab.editor.syntax_issue_changed.connect(
+            lambda _i, t=tab: self._show_syntax_issue() if t is self._current_tab() else None)
+        tab.editor.set_live_check(self._cfg.live_check)
 
         self._tabs.append(tab)
         idx = self._tab_widget.addTab(tab.editor, tab.display_name)
@@ -893,8 +903,35 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         tab = self._tabs[index] if 0 <= index < len(self._tabs) else None
         if tab:
             self._status_file.setText(self._tab_location(tab))
+        self._show_syntax_issue()
         if hasattr(self, "_debug_log_panel"):
             self._debug_log_panel.set_program(self._protocol_program(tab))
+
+    def _show_syntax_issue(self):
+        """Zeigt den Syntaxfehler des aktuellen Tabs in der Statusleiste (oder nichts)."""
+        if not hasattr(self, "_status_syntax"):
+            return
+        tab = self._current_tab()
+        issue = tab.editor.syntax_issue if tab else None
+        if issue is None:
+            self._status_syntax.setVisible(False)
+            return
+        from html import escape
+        kurz = issue.text_de.split(" – ")[0]   # Kern der Erklärung; Rest im Tooltip
+        self._status_syntax.setText(
+            f'<a href="#" style="color:{THEME["error"]}; text-decoration:none;">'
+            f'⚠ Zeile {issue.line}: {escape(kurz)}</a>')
+        self._status_syntax.setToolTip(
+            f"{issue.text_de}\n\nPython meldet: {issue.etype}: {issue.message}\n"
+            f"Klicken springt zur Zeile {issue.line}.")
+        self._status_syntax.setVisible(True)
+
+    def _goto_syntax_issue(self, *_args):
+        tab = self._current_tab()
+        issue = tab.editor.syntax_issue if tab else None
+        if issue:
+            tab.editor.goto_line(issue.line)
+            tab.editor.sci.setFocus()
 
     def _tab_location(self, tab: EditorTab) -> str:
         """Pfad für die Statusleiste – bei Controller-Dateien der Pfad dort."""
@@ -3128,7 +3165,9 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             tab.editor.set_line_numbers_visible(self._cfg.line_numbers)
             tab.editor.set_word_wrap(self._cfg.word_wrap)
             tab.editor.set_highlight_current_line(self._cfg.highlight_line)
+            tab.editor.set_live_check(self._cfg.live_check)
             tab.editor.refresh_theme()
+        self._show_syntax_issue()   # Farben/Einstellung der Statusleisten-Meldung
         self._file_panel.refresh_theme()
         self._device_panel.refresh_theme()
         self._console.refresh_theme()

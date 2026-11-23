@@ -79,6 +79,7 @@ class AppSettings:
     line_numbers: bool = True
     word_wrap: bool = False
     highlight_line: bool = True
+    live_check: bool = True          # Syntaxfehler schon beim Tippen markieren
     autosave_secs: int = 0
     python_exec: str = ""
     scrollback: int = 5000
@@ -126,6 +127,7 @@ class AppSettings:
         s.line_numbers = _bool(store, "editor/line_numbers", s.line_numbers)
         s.word_wrap = _bool(store, "editor/word_wrap", s.word_wrap)
         s.highlight_line = _bool(store, "editor/highlight_line", s.highlight_line)
+        s.live_check = _bool(store, "editor/live_check", s.live_check)
         s.autosave_secs = _int(store, "editor/autosave_secs", s.autosave_secs)
         s.python_exec = str(store.value("python/executable", s.python_exec) or "")
         embedded_py = embedded_python_executable()
@@ -214,6 +216,7 @@ class AppSettings:
         store.setValue("editor/line_numbers", self.line_numbers)
         store.setValue("editor/word_wrap", self.word_wrap)
         store.setValue("editor/highlight_line", self.highlight_line)
+        store.setValue("editor/live_check", self.live_check)
         store.setValue("editor/autosave_secs", self.autosave_secs)
         store.setValue("blocks/enabled", self.blocks_enabled)
         store.setValue("statplot/offline_first", self.statplot_offline)

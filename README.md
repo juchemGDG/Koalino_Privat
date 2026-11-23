@@ -26,9 +26,10 @@ Downloads & Releases: https://github.com/juchemGDG/Koalino
 | **Git-Integration** | Repository klonen, Status, Commit, Push, Pull, Branch wechseln und Merge-Konflikte lösen – direkt aus dem Menü „Git" |
 | **Syntax-Highlighting** | Farbige Python-Syntax, Zeilennummern, Klammernabgleich, Auto-Vervollständigung (Jedi) |
 | **Suchen & Ersetzen** | Im Editor über `Strg+F` (Suchen) bzw. `Strg+H` (Suchen und Ersetzen) |
+| **Fehlerprüfung beim Tippen** | Syntaxfehler (fehlender Doppelpunkt, offene Klammer, falsche Einrückung, typografische Anführungszeichen …) werden schon vor dem Start rot unterstrichen; eine kurze deutsche Erklärung steht in der Statusleiste (Klick springt zur Zeile) und erscheint beim Zeigen auf die Zeile. Abschaltbar unter Einstellungen → Editor |
 | **Fehler-Links** | Fehler in rot, klickbar → Sprung zur Fehlerstelle im Editor |
 | **Fehler-Erklärung** | Verständliche deutsche Klartext-Hinweise zu Programmfehlern, in Stufen nach dem Cheatsheet „Fehler finden: Schritt für Schritt“ – ganz ohne KI |
-| **Dateibaum** | Ordner/Dateien verwalten, neue Dateien erstellen |
+| **Dateibaum** | Ordner/Dateien verwalten, neue Dateien erstellen; die Controller-Ansicht zeigt zusätzlich den freien Speicher des Boards (Warnung, wenn er knapp wird) |
 | **Designs & Farbschemata** | Vier Oberflächen-Designs (modern hell/dunkel, klassisch hell, hoher Kontrast) und zehn Code-Farbschemata (u. a. Eclipse, Thonny, IDLE, Okabe-Ito für Farbenblinde), umschaltbar in den Einstellungen |
 | **Debugging-Landkarte** | Stände jedes Programmlaufs (✓/✗) mit „Zurück zum letzten funktionierenden Stand“, Kontrollpunkte, Fehlerprotokoll neben dem Programm, Absturzprotokoll |
 

@@ -16,6 +16,12 @@ except ImportError:
 
 from .config import THEME, editor_colors, mono_family
 from .completion import JediCompleter
+from . import live_check
+
+# Verzögerung der Syntaxprüfung nach dem letzten Tastendruck (ms): kurz genug für
+# schnelles Feedback, lang genug, dass halb getippte Zeilen nicht aufblinken.
+_LIVE_CHECK_DELAY_MS = 900
+_LIVE_CHECK_SUFFIXES = ("", ".py", ".pyw")
 
 
 def _hex(color: str) -> QColor:
@@ -92,10 +98,13 @@ class CodeEditor(QWidget):
 
     go_to_line_requested = pyqtSignal(int)  # für Klick auf Fehlermeldung → Zeile
     breakpoints_changed = pyqtSignal()      # Haltepunkt im Rand gesetzt/entfernt
+    syntax_issue_changed = pyqtSignal(object)  # live_check.SyntaxIssue | None
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._filepath: str | None = None
+        self._live_check_enabled = True
+        self._syntax_issue: live_check.SyntaxIssue | None = None
         # Zustand der laufenden Suche (für Weitersuchen mit findNext)
         self._search_active = False
         self._search_key = None
@@ -198,6 +207,18 @@ class CodeEditor(QWidget):
         self._dbg_line = sci.markerDefine(QsciScintilla.MarkerSymbol.Background)
         sci.setMarkerBackgroundColor(QColor(250, 204, 21, 90), self._dbg_line)
         sci.marginClicked.connect(self._on_margin_clicked)
+
+        # Syntaxprüfung beim Tippen: Wellenlinie unter der Fehlerstelle und
+        # zart rot hinterlegte Zeile (siehe _run_live_check)
+        self._syntax_indicator = sci.indicatorDefine(
+            QsciScintilla.IndicatorStyle.SquiggleIndicator)
+        self._syntax_line_marker = sci.markerDefine(QsciScintilla.MarkerSymbol.Background)
+        self._apply_syntax_colors()
+        self._live_check_timer = QTimer(self)
+        self._live_check_timer.setSingleShot(True)
+        self._live_check_timer.setInterval(_LIVE_CHECK_DELAY_MS)
+        self._live_check_timer.timeout.connect(self._run_live_check)
+        sci.textChanged.connect(self._schedule_live_check)
 
         # Lexer setzen
         self._set_lexer_python()
@@ -376,6 +397,67 @@ class CodeEditor(QWidget):
     def clear_error_markers(self):
         if HAS_QSCI:
             self.sci.markerDeleteAll(self._error_marker)
+
+    # ------------------------------------------------------------------
+    # Syntaxprüfung beim Tippen (live_check)
+    # ------------------------------------------------------------------
+    @property
+    def syntax_issue(self) -> "live_check.SyntaxIssue | None":
+        return self._syntax_issue
+
+    def set_live_check(self, enabled: bool):
+        """Syntaxprüfung beim Tippen ein-/ausschalten (Einstellungen → Editor)."""
+        self._live_check_enabled = enabled
+        if HAS_QSCI:
+            self._run_live_check()
+
+    def _live_check_applies(self) -> bool:
+        if not (HAS_QSCI and self._live_check_enabled):
+            return False
+        import os
+        ext = os.path.splitext(self._filepath or "")[1].lower()
+        return ext in _LIVE_CHECK_SUFFIXES
+
+    def _schedule_live_check(self):
+        if self._syntax_issue is not None or self._live_check_applies():
+            self._live_check_timer.start()
+
+    def _apply_syntax_colors(self):
+        e = editor_colors()
+        err = _hex(e["error"])
+        self.sci.setIndicatorForegroundColor(err, self._syntax_indicator)
+        tint = QColor(err)
+        tint.setAlpha(38)
+        self.sci.setMarkerBackgroundColor(tint, self._syntax_line_marker)
+
+    def _run_live_check(self):
+        """Prüft den Text und aktualisiert Markierung und Signal."""
+        issue = live_check.check(self.get_text()) if self._live_check_applies() else None
+        sci = self.sci
+        sci.SendScintilla(sci.SCI_SETINDICATORCURRENT, self._syntax_indicator)
+        sci.SendScintilla(sci.SCI_INDICATORCLEARRANGE, 0, sci.SendScintilla(sci.SCI_GETLENGTH))
+        sci.markerDeleteAll(self._syntax_line_marker)
+        if issue is not None:
+            start = self._char_to_pos(issue.line, issue.col)
+            end = self._char_to_pos(issue.end_line, issue.end_col)
+            if end > start:
+                sci.SendScintilla(sci.SCI_INDICATORFILLRANGE, start, end - start)
+            sci.markerAdd(issue.line - 1, self._syntax_line_marker)
+        if issue != self._syntax_issue:
+            self._syntax_issue = issue
+            self.syntax_issue_changed.emit(issue)
+
+    def _char_to_pos(self, line: int, col: int) -> int:
+        """Zeile (ab 1) + Zeichenspalte → Scintilla-Byteposition (UTF-8)."""
+        sci = self.sci
+        line0 = max(0, min(line - 1, sci.lines() - 1))
+        text = sci.text(line0)
+        return (sci.SendScintilla(sci.SCI_POSITIONFROMLINE, line0)
+                + len(text[:col].encode("utf-8")))
+
+    def syntax_tooltip(self) -> str:
+        i = self._syntax_issue
+        return f"⚠ Zeile {i.line}: {i.text_de}" if i else ""
 
     # ------------------------------------------------------------------
     # Debugger: Haltepunkte und aktuelle Zeile (Zeilennummern ab 1)
@@ -587,11 +669,14 @@ class CodeEditor(QWidget):
             self._style_calltip()
         self.sci.setMarkerBackgroundColor(_hex(e["error"]), self._error_marker)
         self.sci.setMarkerForegroundColor(_hex(e["error"]), self._error_marker)
+        self._apply_syntax_colors()
         self._set_lexer_python()
 
     def set_filepath(self, path: str | None):
         """Aktuellen Dateipfad setzen – verbessert jedi-Projekterkennung."""
         self._filepath = path
+        if HAS_QSCI:
+            self._run_live_check()   # z. B. .txt/.csv werden nicht geprüft
 
     def set_device_banner(self, text: str | None):
         """Farbige Leiste über dem Code – markiert Dateien vom Controller."""
@@ -695,6 +780,11 @@ class CodeEditor(QWidget):
         if pos < 0 or self.sci.SendScintilla(self.sci.SCI_AUTOCACTIVE):
             return
         sci = self.sci
+        issue = self._syntax_issue
+        if issue and sci.SendScintilla(sci.SCI_LINEFROMPOSITION, pos) == issue.line - 1:
+            # Über der Fehlerzeile: Erklärung statt Docstring
+            sci.SendScintilla(sci.SCI_CALLTIPSHOW, pos, self.syntax_tooltip().encode("utf-8"))
+            return
         ch = sci.SendScintilla(sci.SCI_GETCHARAT, pos)
         if not (chr(ch).isalnum() or chr(ch) == "_"):
             return
