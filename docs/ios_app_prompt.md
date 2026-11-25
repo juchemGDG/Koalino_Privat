@@ -7,7 +7,9 @@
 > 2. Im Projektordner einen Ordner `Spec/` anlegen und dorthin kopieren:
 >    - `docs/ble_protokoll.md` (Protokoll),
 >    - `docs/ble_testvektoren.json` (Testvektoren),
->    - `firmware/tools/ble_testclient.py` (Referenz-Client in Python).
+>    - `firmware/ble_proto.py` (Referenzimplementierung des Protokolls),
+>    - `firmware/tools/ble_testclient.py` (Referenz-Client in Python; braucht
+>      `ble_proto.py` im selben Ordner).
 > 3. Alles ab der Linie unten als ersten Prompt an Claude geben.
 
 ---
@@ -33,6 +35,10 @@ Per BLE bleibt das iPad im Schul-WLAN.
 - `Spec/ble_testvektoren.json` ist der Vertrag mit der Board-Firmware. Die
   Protokollschicht muss alle Vektoren in Unit-Tests bestehen (Bundle-Ressource
   des Test-Targets). Diese Datei nie ändern.
+- `Spec/ble_proto.py` ist die Python-Referenz der Protokollschicht (läuft so
+  auf dem Board): Frame-Kodierung, `FrameReader` mit Überlesen zu großer
+  Frames, UTF-8-sichere Stückelung. Die Swift-Schicht soll sich genauso
+  verhalten.
 - `Spec/ble_testclient.py` zeigt einen funktionierenden Client (Python/bleak):
   Sitzungsablauf, Stückelung, Stopp. Nutze ihn als Referenz für die Logik.
 - iPadOS 17 als Mindestversion. Nur iPad (keine iPhone-Optimierung nötig,
