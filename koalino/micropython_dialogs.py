@@ -1112,6 +1112,10 @@ class IpadDeployOptionsDialog(QDialog):
         form.addRow("Sendeleistung:", self._txpower)
         self._channel = QLabel("")
         form.addRow("Funkkanal:", self._channel)
+        self._radio = ThemedComboBox()
+        for label, mode in ipad_wlan.RADIO_MODE_OPTIONS:
+            self._radio.addItem(label, mode)
+        form.addRow("Verbindung zum iPad:", self._radio)
         layout.addLayout(form)
         self._name.textChanged.connect(self._update_channel)
         self._update_channel()
@@ -1163,9 +1167,13 @@ class IpadDeployOptionsDialog(QDialog):
         """Sendeleistung in dBm; None = Firmware-Standard (keine ap_txpower.txt)."""
         return self._txpower.currentData()
 
+    def radio_mode(self) -> str:
+        """"wifi", "ble" oder "both"."""
+        return self._radio.currentData()
+
 
 class IpadDeployWorker(QThread):
-    """Kopiert boot.py, main.py und den Ordner www/ per mpremote auf ein Board,
+    """Kopiert die Firmware-Module (*.py) und den Ordner www/ per mpremote auf ein Board,
     auf dem bereits MicroPython laeuft, und startet es anschliessend neu.
 
     Setzt kein Flashen voraus – nur ein laufendes MicroPython (mpremote-faehig).
@@ -1175,7 +1183,7 @@ class IpadDeployWorker(QThread):
 
     def __init__(self, port: str, firmware_dir, install_libs: bool = False,
                  board_name: str = "", lib_dir=None, wifi_password: str = "",
-                 txpower=None):
+                 txpower=None, radio_mode: str = "wifi"):
         super().__init__()
         self.port = port
         # Mitgelieferte nitbw_-Module (koalino/assets/nit_lib); None -> GitHub
@@ -1185,10 +1193,12 @@ class IpadDeployWorker(QThread):
         self.install_libs = install_libs
         # Board-Name für die SSID (NIT-ESP32-<Name>). Leer -> automatisch (Chip-ID).
         self.board_name = self._sanitize_name(board_name)
-        # Eigenes WLAN-Passwort (ap_password.txt). Leer -> Standard aus boot.py.
+        # Eigenes WLAN-Passwort (ap_password.txt). Leer -> Standard aus board_settings.py.
         self.wifi_password = wifi_password.strip()
-        # Sendeleistung in dBm (ap_txpower.txt). None -> DEFAULT_TXPOWER aus boot.py.
+        # Sendeleistung in dBm (ap_txpower.txt). None -> DEFAULT_TXPOWER aus board_settings.py.
         self.txpower = txpower
+        # Funkmodus (radio_mode.txt): "wifi" (Standard, keine Datei), "ble", "both"
+        self.radio_mode = radio_mode if radio_mode in ("wifi", "ble", "both") else "wifi"
 
     @staticmethod
     def _sanitize_name(name: str) -> str:
@@ -1223,12 +1233,13 @@ class IpadDeployWorker(QThread):
 
     def run(self):
         mp = tool_command("mpremote")
-        boot_py = str(self.firmware_dir / "boot.py")
-        main_py = str(self.firmware_dir / "main.py")
+        # Alle Module der Firmware (boot.py, main.py, board_settings.py,
+        # wifi_ap.py, ble_*.py); Hilfsprogramme in Unterordnern nicht.
+        modules = sorted(str(p) for p in self.firmware_dir.glob("*.py"))
         www_dir = str(self.firmware_dir / "www")
 
-        ok, err = self._run("Kopiere boot.py und main.py ...",
-                            [*mp, "connect", self.port, "cp", boot_py, main_py, ":"])
+        ok, err = self._run("Kopiere die Firmware-Module ...",
+                            [*mp, "connect", self.port, "cp", *modules, ":"])
         if not ok:
             self.done.emit(False, err); return
         # Reste der frueheren Blockly-Oberflaeche (www/blockly) vom Board entfernen,
@@ -1254,6 +1265,9 @@ class IpadDeployWorker(QThread):
         ok, err = self._apply_txpower(mp)
         if not ok:
             self.done.emit(False, err); return
+        ok, err = self._apply_radio_mode(mp)
+        if not ok:
+            self.done.emit(False, err); return
         ssid = self._resolve_ssid(mp)
 
         if self.install_libs:
@@ -1270,12 +1284,17 @@ class IpadDeployWorker(QThread):
         pw = self.wifi_password or ap_password.read_default(self.firmware_dir)
         ch = ipad_wlan.channel_for_name(self.board_name)
         ch_text = ", Kanal {}".format(ch) if ch else ""
-        self.done.emit(
-            True,
-            "iPad-Programmierung (MicroPython) wurde aufgespielt. WLAN dieses Boards: '{}' "
-            "(Passwort: {}{}). Board am besten damit beschriften. Verbinde Laptop/iPad mit "
-            "diesem WLAN und oeffne http://192.168.4.1/".format(wlan, pw, ch_text),
-        )
+        if self.radio_mode == "ble":
+            msg = ("iPad-Programmierung (MicroPython) wurde aufgespielt – nur Bluetooth. "
+                   "Board in der Koalino-iPad-App: '{}' (Passwort: {}). Board am besten "
+                   "damit beschriften.".format(wlan, pw))
+        else:
+            msg = ("iPad-Programmierung (MicroPython) wurde aufgespielt. WLAN dieses Boards: '{}' "
+                   "(Passwort: {}{}). Board am besten damit beschriften. Verbinde Laptop/iPad mit "
+                   "diesem WLAN und oeffne http://192.168.4.1/".format(wlan, pw, ch_text))
+            if self.radio_mode == "both":
+                msg += " – zusätzlich per Bluetooth in der Koalino-iPad-App erreichbar."
+        self.done.emit(True, msg)
 
     def _apply_board_name(self, mp):
         """Schreibt ap_name.txt (bei gesetztem Namen) oder entfernt sie (automatisch)."""
@@ -1301,10 +1320,10 @@ class IpadDeployWorker(QThread):
         return True, ""
 
     def _apply_wifi_password(self, mp):
-        """Schreibt ap_password.txt (eigenes Passwort) oder entfernt sie (Standard aus boot.py)."""
+        """Schreibt ap_password.txt (eigenes Passwort) oder entfernt sie (Standard aus board_settings.py)."""
         import subprocess, tempfile
         if not self.wifi_password:
-            self.log.emit("Standard-WLAN-Passwort aus boot.py wird verwendet.\n")
+            self.log.emit("Standard-WLAN-Passwort der Firmware wird verwendet.\n")
             subprocess.run([*mp, "connect", self.port, "fs", "rm", ":ap_password.txt"],
                            capture_output=True, text=True, timeout=30)
             return True, ""
@@ -1327,10 +1346,10 @@ class IpadDeployWorker(QThread):
                 pass
 
     def _apply_txpower(self, mp):
-        """Schreibt ap_txpower.txt (gewählte Leistung) oder entfernt sie (Standard aus boot.py)."""
+        """Schreibt ap_txpower.txt (gewählte Leistung) oder entfernt sie (Standard aus board_settings.py)."""
         import subprocess, tempfile
         if self.txpower is None:
-            self.log.emit("Sendeleistung: Standard aus boot.py ({:g} dBm).\n".format(
+            self.log.emit("Sendeleistung: Standard der Firmware ({:g} dBm).\n".format(
                 ipad_wlan.read_default_txpower(self.firmware_dir)))
             subprocess.run([*mp, "connect", self.port, "fs", "rm", ":ap_txpower.txt"],
                            capture_output=True, text=True, timeout=30)
@@ -1350,10 +1369,32 @@ class IpadDeployWorker(QThread):
             except OSError:
                 pass
 
+    def _apply_radio_mode(self, mp):
+        """Schreibt radio_mode.txt ("ble"/"both") oder entfernt sie (Standard: WLAN)."""
+        import subprocess, tempfile
+        if self.radio_mode == ipad_wlan.DEFAULT_RADIO_MODE:
+            subprocess.run([*mp, "connect", self.port, "fs", "rm", ":radio_mode.txt"],
+                           capture_output=True, text=True, timeout=30)
+            return True, ""
+        self.log.emit("Setze Funkmodus '{}' ...\n".format(self.radio_mode))
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tmp:
+                tmp.write(self.radio_mode)
+                tmp_path = tmp.name
+        except Exception as e:
+            return False, str(e)
+        try:
+            return self._run("", [*mp, "connect", self.port, "cp", tmp_path, ":radio_mode.txt"])
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
     def _resolve_ssid(self, mp):
-        """Ermittelt die SSID, die boot.py verwenden wird (Name bzw. Chip-ID)."""
+        """Ermittelt die SSID, die die Firmware verwenden wird (Name bzw. Chip-ID)."""
         import subprocess
-        # Praefix und Chip-ID vom Board holen (gleiche Logik wie boot.py):
+        # Praefix und Chip-ID vom Board holen (gleiche Logik wie board_settings.py):
         # Pico (Port rp2) -> NIT-PICO-, sonst NIT-ESP32-
         prefix, chip_id = "NIT-ESP32-", ""
         try:

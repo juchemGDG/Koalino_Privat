@@ -16,10 +16,38 @@ Ausführen: Knopf „▶ Ausführen“ oder `Strg/Cmd + Enter`.
 ## Dateistruktur
 
 ```
-boot.py        Richtet WLAN-Accesspoint ein
-main.py        Webserver (uasyncio): liefert /www aus, führt Code im Thread aus, sammelt Ausgaben
-www/index.html Oberfläche: Editor + Konsole
-www/app.js     Editor-Hilfen, Beispiele, Ausführen -> /api/run, Konsole pollt /api/output, Stopp -> /api/stop
+boot.py           Startet je nach Funkmodus den WLAN-Accesspoint
+board_settings.py Name, Passwort, Kanal, Sendeleistung, Funkmodus (aus den *.txt beim Deploy)
+wifi_ap.py        WLAN-Accesspoint
+main.py           Webserver + DNS (uasyncio), führt Code im Thread aus, sammelt Ausgaben, startet ggf. Bluetooth
+ble_proto.py      Bluetooth-Protokoll (reine Logik, auch unter CPython getestet)
+ble_service.py    Bluetooth-LE-Dienst für die Koalino-iPad-App
+www/index.html    Oberfläche: Editor + Konsole
+www/app.js        Editor-Hilfen, Beispiele, Ausführen -> /api/run, Konsole pollt /api/output, Stopp -> /api/stop
+tools/            Hilfsprogramme für den Rechner (nicht aufs Board), z. B. ble_testclient.py
+```
+
+## Funkmodus: WLAN, Bluetooth oder beides
+
+Im Deploy-Dialog unter „Verbindung zum iPad“ (auf dem Board:
+`radio_mode.txt`):
+
+- **WLAN** (Standard): Accesspoint + Weboberfläche in Safari, wie bisher.
+- **Bluetooth** – für die Koalino-iPad-App (in Entwicklung). Das WLAN bleibt
+  aus, das iPad bleibt im Schul-WLAN. Gleiches Passwort, gleicher Name.
+  Startet Bluetooth nicht (Firmware ohne BLE, zu wenig RAM), fällt das Board
+  automatisch auf WLAN zurück und bleibt damit erreichbar.
+- **WLAN und Bluetooth**: beides gleichzeitig. Auf dem ESP32-C3 wird der
+  Speicher dann knapp, also vor dem Unterricht mit einem typischen Programm
+  testen.
+
+Protokoll: [docs/ble_protokoll.md](../docs/ble_protokoll.md). Testen ohne App
+vom Mac/PC aus:
+
+```bash
+pip install bleak
+python firmware/tools/ble_testclient.py scan
+python firmware/tools/ble_testclient.py run mein_programm.py --name NIT-ESP32-01
 ```
 
 Die Oberfläche ist eigenständig (kein Blockly, keine externen Dateien) und
@@ -41,7 +69,7 @@ Analogwert, …). Die Arbeit wird **automatisch im Browser gesichert**
 
 ## Raspberry Pi Pico W / Pico 2 W
 
-`boot.py` erkennt den Pico automatisch (`sys.platform == "rp2"`) und nutzt die
+`board_settings.py`/`wifi_ap.py` erkennen den Pico automatisch (`sys.platform == "rp2"`) und nutzt die
 Optionen des CYW43-WLAN-Chips: `security` statt `authmode`, `ssid`/`essid` je
 nach MicroPython-Version, jede Option einzeln (ein unbekannter Schlüssel
 verwirft nicht mehr SSID und Passwort). Früher lief der Pico deshalb mit dem
@@ -74,11 +102,11 @@ esptool --chip esp32c3 --port /dev/ttyACM0 --baud 460800 \
 
 ### Weg A – direkt in Koalino (empfohlen)
 
-Menü **MicroPython → 📲 iPad-Programmierung aufs Board spielen**. Kopiert `boot.py`,
-`main.py` und `www/` automatisch auf den angeschlossenen Controller und startet
+Menü **MicroPython → 📲 iPad-Programmierung aufs Board spielen**. Kopiert alle
+Firmware-Module (`*.py`) und `www/` automatisch auf den angeschlossenen Controller und startet
 ihn neu – kein Terminal nötig. Der Dialog fragt nach einer **Nummer/Name für das
 Board** (→ WLAN-SSID, siehe unten), einem **WLAN-Passwort** (Vorgabe: Standard aus
-`boot.py`, siehe [Sicherheit](#sicherheit)) und kann per Häkchen zusätzlich die
+`board_settings.py`, siehe [Sicherheit](#sicherheit)) und kann per Häkchen zusätzlich die
 **Sensor-Bibliotheken (`nitbw_`)** nach `/lib` installieren (damit eigene
 Programme sie per `import` nutzen können; Quelle: aktueller Stand von GitHub per ZIP-Download,
 ohne Internet die mit Koalino gelieferten Module; dauert einige Minuten, braucht Internet).
@@ -88,7 +116,7 @@ ohne Internet die mit Koalino gelieferten Module; dauert einige Minuten, braucht
 ```bash
 pip install mpremote
 cd firmware
-mpremote connect /dev/ttyACM0 cp boot.py main.py :
+mpremote connect /dev/ttyACM0 cp *.py :
 mpremote connect /dev/ttyACM0 cp -r www :
 mpremote connect /dev/ttyACM0 reset
 ```
@@ -104,7 +132,7 @@ eine eindeutige SSID:
 
 - **Name gesetzt** (Deploy-Dialog, Weg A): SSID = `NIT-ESP32-<Name>`, z. B.
   `NIT-ESP32-01`. Board am besten gleich mit derselben Nummer bekleben.
-- **Kein Name**: `boot.py` bildet automatisch `NIT-ESP32-<Chip-ID>` aus den
+- **Kein Name**: die Firmware bildet automatisch `NIT-ESP32-<Chip-ID>` aus den
   letzten 4 Stellen der eindeutigen Chip-Kennung (z. B. `NIT-ESP32-A1B2`). So
   gibt es **nie zwei gleiche SSIDs**, auch ohne Konfiguration.
 
@@ -128,7 +156,7 @@ Folgen, die man kennen sollte:
 - Wer das WLAN-Passwort kennt und in Funkreichweite ist, kann auf dem Board
   beliebigen Code ausführen und damit angeschlossene Hardware (Pins, Motoren,
   Relais) steuern oder Dateien auf dem Board überschreiben.
-- Das Standardpasswort `mint2026` steht in `boot.py` und damit **öffentlich im
+- Das Standardpasswort `mint2026` steht in `board_settings.py` und damit **öffentlich im
   Repository**; es ist auf allen Boards gleich. Wer Koalino kennt, kennt es also.
 - Das Board hängt in einem eigenen Accesspoint ohne Internet. Fremde Netze oder
   Rechner sind nicht gefährdet, nur das Board selbst und seine Hardware.
@@ -148,7 +176,7 @@ etwas anderes verwendet werden, da es auf dem Board im Klartext liegt.
   mpremote connect /dev/ttyACM0 reset
   ```
 
-`boot.py` liest `ap_password.txt` beim Start; fehlt die Datei oder ist das
+`board_settings.py` liest `ap_password.txt` beim Start; fehlt die Datei oder ist das
 Passwort ungültig (nicht 8 bis 63 Zeichen), gilt `DEFAULT_AP_PASSWORD`. Das
 Passwort steht beim Boot in der seriellen Ausgabe und im Abschluss-Dialog von
 Koalino – am besten zusammen mit der SSID auf dem Board vermerken.
@@ -166,7 +194,7 @@ Koalino – am besten zusammen mit der SSID auf dem Board vermerken.
    das Board wieder da ist. Zeitgeber (`Timer`) und Interrupts des Programms
    laufen nach einem Stopp weiter, bis das Board neu startet. Einschränkung des
    einzelnen Kerns: Eine Endlosschleife ohne `sleep` kann den Webserver bremsen.
-2. **Höchstens zwei Geräte pro Board** (`MAX_CLIENTS = 2` in `boot.py`, nur
+2. **Höchstens zwei Geräte pro Board** (`MAX_CLIENTS = 2` in `board_settings.py`, nur
    ESP32): das iPad und ggf. die Lehrkraft. Bewusst nicht 1 – ein iPad, das
    sich neu verbindet, würde sonst abgewiesen, solange die alte Anmeldung noch
    nicht abgelaufen ist. Beim Pico gibt es diese Option nicht.
@@ -182,7 +210,7 @@ Koalino – am besten zusammen mit der SSID auf dem Board vermerken.
 ## Funk im Klassensatz: Kanal und Sendeleistung
 
 - **Kanal nach Boardnummer**: Endet der Board-Name auf eine Zahl, wählt
-  `boot.py` den Kanal reihum: 1, 4, 7 … → Kanal 1; 2, 5, 8 … → Kanal 6;
+  die Firmware den Kanal reihum: 1, 4, 7 … → Kanal 1; 2, 5, 8 … → Kanal 6;
   3, 6, 9 … → Kanal 11 (auch `7b-05` → 5 → Kanal 6). Boards **in
   Nummernreihenfolge austeilen** – dann funken Nachbarplätze garantiert auf
   verschiedenen Kanälen. Ohne Nummer entscheidet wie bisher die Chip-ID
@@ -216,7 +244,7 @@ laufen dann natürlich ins Leere.
 
 ## Troubleshooting: „Verbindung fehlgeschlagen" auf dem iPad
 
-`boot.py` enthält seit Juli 2026 drei Stabilitäts-Fixes (dazu die Boards einmal
+Die Firmware enthält seit Juli 2026 drei Stabilitäts-Fixes (dazu die Boards einmal
 **neu bespielen**, Weg A oder B):
 
 - **Kanalverteilung**: Jedes Board wählt fest Kanal 1, 6 oder 11 (vorher: alle

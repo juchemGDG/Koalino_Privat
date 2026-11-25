@@ -1,7 +1,7 @@
-"""WLAN-Passwort des iPad-Boards (firmware/boot.py): Standardwert lesen und prüfen.
+"""WLAN-Passwort des iPad-Boards (firmware/board_settings.py): Standardwert lesen und prüfen.
 
 Das Board schreibt ein vom Standard abweichendes Passwort beim Aufspielen in
-``ap_password.txt``; ``boot.py`` liest es von dort (siehe firmware/README.md,
+``ap_password.txt``; ``board_settings.py`` liest es von dort (siehe firmware/README.md,
 Abschnitt „Sicherheit“).
 """
 import re
@@ -13,13 +13,19 @@ _DEFAULT_RE = re.compile(r'^DEFAULT_AP_PASSWORD\s*=\s*["\']([^"\']+)["\']', re.M
 
 
 def read_default(firmware_dir) -> str:
-    """Standardpasswort aus boot.py (Konstante DEFAULT_AP_PASSWORD)."""
-    try:
-        text = (Path(firmware_dir) / "boot.py").read_text(encoding="utf-8")
-    except OSError:
-        return FALLBACK_PASSWORD
-    m = _DEFAULT_RE.search(text)
-    return m.group(1) if m else FALLBACK_PASSWORD
+    """Standardpasswort der Firmware (Konstante DEFAULT_AP_PASSWORD).
+
+    Seit dem Bluetooth-Umbau steht sie in board_settings.py, davor in boot.py.
+    """
+    for name in ("board_settings.py", "boot.py"):
+        try:
+            text = (Path(firmware_dir) / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        m = _DEFAULT_RE.search(text)
+        if m:
+            return m.group(1)
+    return FALLBACK_PASSWORD
 
 
 def validate(password: str) -> str:

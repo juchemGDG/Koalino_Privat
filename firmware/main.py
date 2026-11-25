@@ -11,6 +11,9 @@
 #  5) einen Mini-DNS-Server betreibt (jeder Name -> Board-IP) und die
 #     Internet-Pruefanfragen von iOS/Android/Windows mit "alles okay"
 #     beantwortet (siehe unten: kein Captive-Portal-Pop-up, kein Netzwechsel)
+#  6) je nach Funkmodus (board_settings.radio_mode) zusaetzlich oder statt
+#     WLAN einen Bluetooth-LE-Dienst fuer die Koalino-iPad-App startet
+#     (ble_service.py) – mit denselben Funktionen: Ausfuehren, Stopp, Ausgabe
 #
 # Der Webserver bleibt waehrend der Ausfuehrung erreichbar (eigener Thread).
 # Hinweis: Der ESP32-C3 hat nur einen Kern – ein Nutzerprogramm mit einer
@@ -150,6 +153,45 @@ def _run_code(code):
         _append(buf.getvalue())
     finally:
         _running = False
+
+
+# ── Gemeinsam fuer WLAN (HTTP) und Bluetooth ──────────────────────────────
+def start_program(code):
+    """Startet Nutzercode im Hintergrund-Thread; Rueckgabe None oder Fehlertext."""
+    if _running:
+        return "Es laeuft bereits ein Programm – erst Stopp."
+    _reset_output()
+    try:
+        with open(CODE_FILE, "w") as f:
+            f.write(code)
+    except OSError:
+        pass
+    _thread.start_new_thread(_run_code, (code,))
+    return None
+
+
+async def request_stop():
+    """Beendet das laufende Programm kooperativ; Rueckgabe True, wenn ein Reset noetig ist.
+
+    Bei True hat der Aufrufer noch Zeit fuer eine Antwort, dann startet das
+    Board neu (reset_soon).
+    """
+    global _stop_requested
+    if not _running:
+        return False
+    _stop_requested = True
+    waited = 0
+    while _running and waited < STOP_WAIT_MS:
+        await asyncio.sleep_ms(50)
+        waited += 50
+    if not _running:
+        return False
+    asyncio.create_task(reset_soon())
+    return True
+
+
+def is_running():
+    return _running
 
 
 # ── Internet-Pruefanfragen ("Captive Portal") ─────────────────────────────
@@ -366,39 +408,18 @@ async def handle_client(reader, writer):
 
         elif method == "POST" and path == "/api/run":
             body = await read_body(reader, content_length)
-            code = body.decode("utf-8")
-            if _running:
-                await send_text(writer, "Es laeuft bereits ein Programm – erst Stopp.",
-                                status="409 Conflict")
+            err = start_program(body.decode("utf-8"))
+            if err:
+                await send_text(writer, err, status="409 Conflict")
             else:
-                _reset_output()
-                try:
-                    with open(CODE_FILE, "w") as f:
-                        f.write(code)
-                except OSError:
-                    pass
-                _thread.start_new_thread(_run_code, (code,))
                 await send_text(writer, "OK")
 
         elif method == "POST" and path == "/api/stop":
-            global _stop_requested
-            if not _running:
-                await send_text(writer, json.dumps({"stopped": True, "reset": False}),
-                                mime="application/json")
-            else:
-                _stop_requested = True
-                waited = 0
-                while _running and waited < STOP_WAIT_MS:
-                    await asyncio.sleep_ms(50)
-                    waited += 50
-                if not _running:
-                    await send_text(writer, json.dumps({"stopped": True, "reset": False}),
-                                    mime="application/json")
-                else:
-                    # Programm reagiert nicht (z. B. Busy-Loop): Notausgang Reset
-                    await send_text(writer, json.dumps({"stopped": True, "reset": True}),
-                                    mime="application/json")
-                    asyncio.create_task(reset_soon())
+            # Reagiert das Programm nicht (z. B. Busy-Loop), startet das Board
+            # kurz nach dieser Antwort neu (Notausgang).
+            reset = await request_stop()
+            await send_text(writer, json.dumps({"stopped": True, "reset": reset}),
+                            mime="application/json")
 
         else:
             await send_text(writer, "Not found", status="404 Not Found")
@@ -413,6 +434,27 @@ async def handle_client(reader, writer):
 
 
 async def main():
+    import board_settings as cfg
+    wifi = cfg.wifi_enabled()
+    if cfg.ble_enabled():
+        try:
+            import ble_service
+            ble_service.start(
+                name=cfg.board_label(), password=cfg.password(),
+                start_program=start_program, request_stop=request_stop,
+                is_running=is_running, snapshot=_snapshot)
+        except Exception as e:
+            # z. B. Firmware ohne Bluetooth oder zu wenig RAM
+            print("Bluetooth nicht gestartet:", e)
+            if not wifi:
+                # Reiner BLE-Modus ohne BLE waere unerreichbar -> WLAN als Rueckfall
+                print("Rueckfall: starte WLAN-Accesspoint")
+                import wifi_ap
+                wifi_ap.start_ap()
+                wifi = True
+    if not wifi:
+        while True:   # nur Bluetooth: die BLE-Tasks laufen in dieser Schleife
+            await asyncio.sleep(3600)
     asyncio.create_task(dns_server())
     server = await asyncio.start_server(handle_client, "0.0.0.0", 80)
     print("Webserver laeuft: http://<AP-IP>/  (Standard: 192.168.4.1)")

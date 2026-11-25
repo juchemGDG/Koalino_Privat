@@ -1,8 +1,8 @@
 """Funk-Einstellungen des iPad-Boards: Kanalwahl, Sendeleistung, DNS-Antworten.
 
-boot.py und main.py starten beim Import sofort AP bzw. Webserver; deshalb
-werden die zu testenden Funktionen per ast herausgelöst und einzeln
-ausgeführt. So wird der echte Firmware-Code geprüft, nicht eine Kopie.
+main.py startet beim Import sofort den Webserver, board_settings.py braucht
+die MicroPython-Module machine/ubinascii; deshalb werden die zu testenden
+Funktionen per ast herausgelöst und einzeln ausgeführt. So wird der echte Firmware-Code geprüft, nicht eine Kopie.
 """
 import ast
 import re
@@ -43,20 +43,23 @@ def test_channel_for_name(name, expected):
 
 @pytest.mark.parametrize("name", ["01", "7b-12", "abc", "", "Raum3-10", "0"])
 def test_board_number_matches_firmware(name):
-    fw = _load("boot.py", {"board_number"})
+    fw = _load("board_settings.py", {"board_number"})
     assert fw["board_number"](name) == ipad_wlan.board_number(name)
 
 
 def test_constants_match_boot_py():
-    fw = _load("boot.py", {"AP_CHANNELS", "DEFAULT_TXPOWER", "MAX_CLIENTS"})
+    fw = _load("board_settings.py", {"AP_CHANNELS", "DEFAULT_TXPOWER", "MAX_CLIENTS",
+                                     "RADIO_MODES", "DEFAULT_RADIO_MODE"})
     assert tuple(fw["AP_CHANNELS"]) == ipad_wlan.AP_CHANNELS
     assert fw["DEFAULT_TXPOWER"] == ipad_wlan.read_default_txpower(FW)
     assert fw["MAX_CLIENTS"] >= 2   # 1 sperrt iPads aus, die sich neu verbinden
+    assert fw["DEFAULT_RADIO_MODE"] == ipad_wlan.DEFAULT_RADIO_MODE
+    assert {m for _l, m in ipad_wlan.RADIO_MODE_OPTIONS} == set(fw["RADIO_MODES"])
 
 
 def test_txpower_options_in_firmware_range():
     for _label, dbm in ipad_wlan.TXPOWER_OPTIONS:
-        assert dbm is None or 2 <= dbm <= 20   # sonst ignoriert boot.py den Wert
+        assert dbm is None or 2 <= dbm <= 20   # sonst ignoriert die Firmware den Wert
 
 
 def test_read_default_txpower_fallback(tmp_path):
@@ -121,3 +124,8 @@ def test_probe_responses_present():
     for path in ("/hotspot-detect.html", "/generate_204", "/connecttest.txt"):
         assert re.search(re.escape('"%s"' % path), text), path
     assert "asyncio.create_task(dns_server())" in text
+
+
+def test_boot_py_uses_settings_and_wifi_ap():
+    text = (FW / "boot.py").read_text(encoding="utf-8")
+    assert "board_settings.wifi_enabled()" in text and "wifi_ap.start_ap()" in text

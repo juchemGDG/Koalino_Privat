@@ -2531,6 +2531,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         board_name = opts.board_name()
         wifi_password = opts.password()
         txpower = opts.txpower()
+        radio_mode = opts.radio_mode()
 
         box = QMessageBox(self)
         box.setWindowTitle("iPad-Programmierung aufspielen")
@@ -2544,10 +2545,13 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         from . import ipad_wlan
         ch = ipad_wlan.channel_for_name(IpadDeployWorker._sanitize_name(board_name))
         ch_hint = str(ch) if ch else "automatisch (Chip-Kennung)"
+        radio_hint = dict((m, label) for label, m in ipad_wlan.RADIO_MODE_OPTIONS)[radio_mode]
         box.setInformativeText(
-            "WLAN-SSID dieses Boards: %s\nWLAN-Passwort: %s\nFunkkanal: %s\n\n"
+            "Board-Name (WLAN/Bluetooth): %s\nPasswort: %s\nFunkkanal (WLAN): %s\n"
+            "Verbindung: %s\n\n"
             "Voraussetzung: Auf dem Board läuft bereits MicroPython – sonst zuerst "
-            "„Firmware flashen …“ ausführen.\n\nFortfahren?" % (ssid_hint, pw_hint, ch_hint)
+            "„Firmware flashen …“ ausführen.\n\nFortfahren?"
+            % (ssid_hint, pw_hint, ch_hint, radio_hint)
         )
         cb = QCheckBox("Auch die Sensor-Bibliotheken (nitbw_) installieren – "
                        "zum Importieren in eigenen Programmen")
@@ -2567,6 +2571,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
                                   board_name=board_name,
                                   wifi_password=wifi_password,
                                   txpower=txpower,
+                                  radio_mode=radio_mode,
                                   lib_dir=Path(__file__).resolve().parent / "assets" / "nit_lib")
         worker.log.connect(self._console.append_info)
         worker.done.connect(self._on_ipad_deploy_done)
