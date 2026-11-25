@@ -166,10 +166,12 @@ Koalino – am besten zusammen mit der SSID auf dem Board vermerken.
    das Board wieder da ist. Zeitgeber (`Timer`) und Interrupts des Programms
    laufen nach einem Stopp weiter, bis das Board neu startet. Einschränkung des
    einzelnen Kerns: Eine Endlosschleife ohne `sleep` kann den Webserver bremsen.
-2. **Ein Client pro Board**: AP-Client-Limit ist bei 1:1-Zuordnung
-   (ein ESP32 pro Schüler:in) unkritisch.
-3. **Kein Captive Portal** in V1 – man muss die IP manuell aufrufen.
-   Lässt sich später per simplem DNS-Spoofing nachrüsten.
+2. **Höchstens zwei Geräte pro Board** (`MAX_CLIENTS = 2` in `boot.py`, nur
+   ESP32): das iPad und ggf. die Lehrkraft. Bewusst nicht 1 – ein iPad, das
+   sich neu verbindet, würde sonst abgewiesen, solange die alte Anmeldung noch
+   nicht abgelaufen ist. Beim Pico gibt es diese Option nicht.
+3. **Absichtlich kein Captive-Portal-Fenster** – die Adresse
+   `http://192.168.4.1/` wird im normalen Safari geöffnet. Siehe [Captive Portal](#captive-portal-und-kein-internet).
 4. **Sensor-Bibliotheken brauchen Module auf dem Board**: `import nitbw_...`
    funktioniert nur, wenn die Module in `/lib` liegen (Deploy-Häkchen oder
    „Bibliotheken installieren …“). Reines MicroPython (`machine`, `time`, …)
@@ -177,14 +179,50 @@ Koalino – am besten zusammen mit der SSID auf dem Board vermerken.
 5. **Keine Autovervollständigung** im Editor
    (bewusst schlank gehalten, damit die Seite schnell vom Board lädt).
 
+## Funk im Klassensatz: Kanal und Sendeleistung
+
+- **Kanal nach Boardnummer**: Endet der Board-Name auf eine Zahl, wählt
+  `boot.py` den Kanal reihum: 1, 4, 7 … → Kanal 1; 2, 5, 8 … → Kanal 6;
+  3, 6, 9 … → Kanal 11 (auch `7b-05` → 5 → Kanal 6). Boards **in
+  Nummernreihenfolge austeilen** – dann funken Nachbarplätze garantiert auf
+  verschiedenen Kanälen. Ohne Nummer entscheidet wie bisher die Chip-ID
+  (zufällige Verteilung). Der Deploy-Dialog zeigt den Kanal vorab an, die
+  Oberfläche oben neben der SSID.
+- **Sendeleistung** (`DEFAULT_TXPOWER = 8.5` dBm statt ca. 20): Das iPad liegt
+  neben dem Board, volle Leistung stört nur die Nachbarn. Viele
+  ESP32-C3-Mini-Boards laufen mit reduzierter Leistung zudem stabiler. Im
+  Deploy-Dialog wählbar (Niedrig / Mittel 13 dBm / Hoch 20 dBm), auf dem Board
+  in `ap_txpower.txt`. Beim Pico je nach MicroPython-Version wirksam; kennt
+  der Port die Option nicht, wird sie ignoriert.
+
+## Captive Portal und „kein Internet“
+
+Nach dem Verbinden prüft jedes Betriebssystem eine feste Adresse (iOS:
+`captive.apple.com/hotspot-detect.html`). Bleibt die Antwort aus, meldet es
+„Kein Internet“ und wechselt gern zurück ins Schul-WLAN oder zu Mobilfunk.
+Erkennt es eine Umleitung, öffnet es ein Captive-Portal-Mini-Fenster – darin
+ist localStorage flüchtig (gespeicherte Programme wären weg) und „Abbrechen“
+trennt oft das WLAN.
+
+`main.py` beantwortet diese Prüfungen deshalb so, **wie es ein Netz mit
+Internet täte**: Ein Mini-DNS-Server löst jeden Namen auf `192.168.4.1` auf,
+und die Prüfadressen von iOS/macOS, Android und Windows bekommen ihre
+erwartete Erfolgsantwort. Ergebnis: kein Pop-up, keine Warnung, das Gerät
+bleibt im Board-WLAN. Andere Apps (Mail, Browser-Tabs mit echten Seiten)
+laufen dann natürlich ins Leere.
+
+> Noch auf einem echten (ggf. per MDM verwalteten) Schul-iPad zu
+> verifizieren; das Verhalten kann je nach iOS-Version abweichen.
+
 ## Troubleshooting: „Verbindung fehlgeschlagen" auf dem iPad
 
 `boot.py` enthält seit Juli 2026 drei Stabilitäts-Fixes (dazu die Boards einmal
 **neu bespielen**, Weg A oder B):
 
-- **Kanalverteilung**: Jedes Board wählt anhand seiner Chip-ID fest Kanal 1, 6
-  oder 11 (vorher: alle auf Kanal 6). Im Klassensatz stören sich die APs so
-  deutlich weniger gegenseitig. Der Kanal wird beim Boot seriell ausgegeben.
+- **Kanalverteilung**: Jedes Board wählt fest Kanal 1, 6 oder 11 (vorher: alle
+  auf Kanal 6), seit November 2026 nach Boardnummer (siehe
+  [Funk im Klassensatz](#funk-im-klassensatz-kanal-und-sendeleistung)).
+  Der Kanal wird beim Boot seriell ausgegeben.
 - **Modem-Sleep aus** (`pm=PM_NONE`): Der Stromsparmodus ließ den AP
   Anmelde-Frames verpassen – häufigste Einzelursache für Verbindungsabbrüche.
 - **`ap.config()`-Retry**: Direkt nach dem Aktivieren schlägt die

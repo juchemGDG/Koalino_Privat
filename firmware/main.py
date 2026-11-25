@@ -8,6 +8,9 @@
 #     pollt diesen Endpunkt und zeigt sie in der Konsole)
 #  4) per POST /api/stop das laufende Programm kooperativ beendet (siehe unten);
 #     nur wenn es nicht reagiert, bleibt als Notausgang ein Board-Reset
+#  5) einen Mini-DNS-Server betreibt (jeder Name -> Board-IP) und die
+#     Internet-Pruefanfragen von iOS/Android/Windows mit "alles okay"
+#     beantwortet (siehe unten: kein Captive-Portal-Pop-up, kein Netzwechsel)
 #
 # Der Webserver bleibt waehrend der Ausfuehrung erreichbar (eigener Thread).
 # Hinweis: Der ESP32-C3 hat nur einen Kern – ein Nutzerprogramm mit einer
@@ -23,6 +26,7 @@ import json
 import _thread
 import machine
 import network
+import socket
 
 STATIC_DIR = "/www"
 CODE_FILE = "/user_code.py"
@@ -148,6 +152,84 @@ def _run_code(code):
         _running = False
 
 
+# ── Internet-Pruefanfragen ("Captive Portal") ─────────────────────────────
+# Nach dem Verbinden prueft jedes Betriebssystem eine feste Adresse. Ohne
+# Antwort meldet es "Kein Internet"; erkennt es eine Umleitung, oeffnet es ein
+# Captive-Portal-Fenster. In diesem Mini-Browser ist localStorage fluechtig
+# (gespeicherte Programme waeren nach dem Schliessen weg), "Abbrechen" trennt
+# auf iOS oft das WLAN. Deshalb bekommt jede Pruefanfrage genau die Antwort,
+# die ein Netz MIT Internet liefern wuerde: kein Pop-up, keine Warnung, kein
+# Grund, zu einem anderen Netz zu wechseln. Die Anfragen landen dank des
+# DNS-Servers unten hier.
+_PROBE_APPLE = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
+PROBE_RESPONSES = {
+    "/hotspot-detect.html": ("200 OK", "text/html", _PROBE_APPLE),        # iOS, macOS
+    "/library/test/success.html": ("200 OK", "text/html", _PROBE_APPLE),  # aeltere iOS
+    "/generate_204": ("204 No Content", "text/plain", b""),             # Android, Chrome
+    "/gen_204": ("204 No Content", "text/plain", b""),
+    "/connecttest.txt": ("200 OK", "text/plain", b"Microsoft Connect Test"),  # Windows
+    "/ncsi.txt": ("200 OK", "text/plain", b"Microsoft NCSI"),
+}
+
+
+# ── Mini-DNS-Server ───────────────────────────────────────────────────────
+# Beantwortet jede A-Anfrage mit der IP des Boards (der DHCP-Server des AP
+# traegt das Board selbst als DNS-Server ein). IPv6-Anfragen (AAAA) und
+# andere Typen bekommen eine leere, gueltige Antwort, damit das Geraet sofort
+# auf IPv4 zurueckfaellt statt auf ein Timeout zu warten.
+DNS_TTL = b"\x00\x00\x00\x3c"   # 60 s
+
+
+def dns_reply(req, ip_bytes):
+    """Antwortpaket zu einer DNS-Anfrage, oder None, wenn sie nicht passt."""
+    if len(req) < 17 or req[2] & 0x80 or (req[2] >> 3) & 0x0F:
+        return None   # zu kurz, selbst eine Antwort oder keine Standard-Anfrage
+    if req[4:6] != b"\x00\x01":
+        return None   # genau eine Frage erwartet
+    i = 12
+    while i < len(req) and req[i]:
+        if req[i] & 0xC0:
+            return None   # Kompressionszeiger gehoeren nicht in eine Frage
+        i += req[i] + 1
+    i += 5   # Null-Label + QTYPE + QCLASS
+    if i > len(req):
+        return None
+    question = req[12:i]
+    is_a = req[i - 4:i] == b"\x00\x01\x00\x01"   # Typ A, Klasse IN
+    header = req[0:2] + b"\x81\x80\x00\x01" + (b"\x00\x01" if is_a else b"\x00\x00") + b"\x00\x00\x00\x00"
+    if not is_a:
+        return header + question
+    answer = b"\xc0\x0c\x00\x01\x00\x01" + DNS_TTL + b"\x00\x04" + ip_bytes
+    return header + question + answer
+
+
+async def dns_server():
+    try:
+        ip = network.WLAN(network.AP_IF).ifconfig()[0]
+        ip_bytes = bytes(int(x) for x in ip.split("."))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", 53))
+        sock.setblocking(False)
+    except Exception as e:
+        print("DNS-Server nicht gestartet:", e)
+        return
+    print("DNS-Server laeuft (alle Namen ->", ip + ")")
+    while True:
+        try:
+            req, addr = sock.recvfrom(512)
+        except OSError:
+            # nichts angekommen: kurz abgeben (uasyncio kennt kein async UDP)
+            await asyncio.sleep_ms(30)
+            continue
+        try:
+            resp = dns_reply(req, ip_bytes)
+            if resp:
+                sock.sendto(resp, addr)
+        except Exception as e:
+            print("DNS-Fehler:", e)
+
+
 # ── HTTP-Hilfen ───────────────────────────────────────────────────────────
 def guess_mime(path):
     for ext, mime in MIME_TYPES.items():
@@ -249,14 +331,24 @@ async def handle_client(reader, writer):
             await send_text(writer, payload, mime="application/json")
 
         elif method == "GET" and path == "/api/info":
-            ssid = ""
+            ap = network.WLAN(network.AP_IF)
+            info = {"ssid": ""}
             for key in ("essid", "ssid"):   # Pico (CYW43) kennt je nach Version nur eine
                 try:
-                    ssid = network.WLAN(network.AP_IF).config(key)
+                    info["ssid"] = ap.config(key)
                     break
                 except Exception:
                     pass
-            await send_text(writer, json.dumps({"ssid": ssid}), mime="application/json")
+            for key in ("channel", "txpower"):   # zur Fehlersuche im Klassensatz
+                try:
+                    info[key] = ap.config(key)
+                except Exception:
+                    pass
+            await send_text(writer, json.dumps(info), mime="application/json")
+
+        elif method == "GET" and path.split("?", 1)[0] in PROBE_RESPONSES:
+            status, mime, body = PROBE_RESPONSES[path.split("?", 1)[0]]
+            await send_text(writer, body, status=status, mime=mime)
 
         elif method == "GET":
             # Nur Dateien unterhalb von /www ausliefern: ".."-Segmente wuerden
@@ -321,6 +413,7 @@ async def handle_client(reader, writer):
 
 
 async def main():
+    asyncio.create_task(dns_server())
     server = await asyncio.start_server(handle_client, "0.0.0.0", 80)
     print("Webserver laeuft: http://<AP-IP>/  (Standard: 192.168.4.1)")
     async with server:

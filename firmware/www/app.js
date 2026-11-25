@@ -136,7 +136,7 @@ exSel.addEventListener('change', () => {
     const res = await fetch('/api/info');
     if (!res.ok) return;
     const data = await res.json();
-    if (data.ssid) boardEl.textContent = '📶 ' + data.ssid;
+    if (data.ssid) boardEl.textContent = '📶 ' + data.ssid + (data.channel ? ' · Kanal ' + data.channel : '');
   } catch (e) { /* im Browser-Vorschaumodus ohne Board ignorieren */ }
 })();
 

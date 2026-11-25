@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import QColor
 
-from . import ap_password
+from . import ap_password, ipad_wlan
 from .qt_utils import ThemedComboBox
 from .config import THEME, SUPPORTED_BOARDS, LIB_REPO_ZIP, python_executable, tool_command, python_env, is_embedded_python
 from .net_hints import with_network_hint
@@ -1106,7 +1106,15 @@ class IpadDeployOptionsDialog(QDialog):
         form.addRow("Board-Name:", self._name)
         self._password = QLineEdit(default_password)
         form.addRow("WLAN-Passwort (mind. 8 Zeichen):", self._password)
+        self._txpower = ThemedComboBox()
+        for label, dbm in ipad_wlan.TXPOWER_OPTIONS:
+            self._txpower.addItem(label, dbm)
+        form.addRow("Sendeleistung:", self._txpower)
+        self._channel = QLabel("")
+        form.addRow("Funkkanal:", self._channel)
         layout.addLayout(form)
+        self._name.textChanged.connect(self._update_channel)
+        self._update_channel()
 
         hint = QLabel(
             "Das Standardpasswort steht öffentlich im Quelltext. Wer es kennt und in "
@@ -1128,6 +1136,14 @@ class IpadDeployOptionsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def _update_channel(self):
+        ch = ipad_wlan.channel_for_name(IpadDeployWorker._sanitize_name(self._name.text()))
+        if ch is None:
+            self._channel.setText("automatisch aus der Chip-Kennung (1, 6 oder 11)")
+        else:
+            self._channel.setText(
+                "%d  (Nummer 1, 4, 7 … → 1 · 2, 5, 8 … → 6 · 3, 6, 9 … → 11)" % ch)
+
     def _accept(self):
         msg = ap_password.validate(self._password.text().strip())
         if msg:
@@ -1143,6 +1159,10 @@ class IpadDeployOptionsDialog(QDialog):
         pw = self._password.text().strip()
         return "" if pw == self._default_password else pw
 
+    def txpower(self):
+        """Sendeleistung in dBm; None = Firmware-Standard (keine ap_txpower.txt)."""
+        return self._txpower.currentData()
+
 
 class IpadDeployWorker(QThread):
     """Kopiert boot.py, main.py und den Ordner www/ per mpremote auf ein Board,
@@ -1154,7 +1174,8 @@ class IpadDeployWorker(QThread):
     done = pyqtSignal(bool, str)
 
     def __init__(self, port: str, firmware_dir, install_libs: bool = False,
-                 board_name: str = "", lib_dir=None, wifi_password: str = ""):
+                 board_name: str = "", lib_dir=None, wifi_password: str = "",
+                 txpower=None):
         super().__init__()
         self.port = port
         # Mitgelieferte nitbw_-Module (koalino/assets/nit_lib); None -> GitHub
@@ -1166,6 +1187,8 @@ class IpadDeployWorker(QThread):
         self.board_name = self._sanitize_name(board_name)
         # Eigenes WLAN-Passwort (ap_password.txt). Leer -> Standard aus boot.py.
         self.wifi_password = wifi_password.strip()
+        # Sendeleistung in dBm (ap_txpower.txt). None -> DEFAULT_TXPOWER aus boot.py.
+        self.txpower = txpower
 
     @staticmethod
     def _sanitize_name(name: str) -> str:
@@ -1228,6 +1251,9 @@ class IpadDeployWorker(QThread):
         ok, err = self._apply_wifi_password(mp)
         if not ok:
             self.done.emit(False, err); return
+        ok, err = self._apply_txpower(mp)
+        if not ok:
+            self.done.emit(False, err); return
         ssid = self._resolve_ssid(mp)
 
         if self.install_libs:
@@ -1242,11 +1268,13 @@ class IpadDeployWorker(QThread):
 
         wlan = ssid or "NIT-ESP32-…"
         pw = self.wifi_password or ap_password.read_default(self.firmware_dir)
+        ch = ipad_wlan.channel_for_name(self.board_name)
+        ch_text = ", Kanal {}".format(ch) if ch else ""
         self.done.emit(
             True,
             "iPad-Programmierung (MicroPython) wurde aufgespielt. WLAN dieses Boards: '{}' "
-            "(Passwort: {}). Board am besten damit beschriften. Verbinde Laptop/iPad mit "
-            "diesem WLAN und oeffne http://192.168.4.1/".format(wlan, pw),
+            "(Passwort: {}{}). Board am besten damit beschriften. Verbinde Laptop/iPad mit "
+            "diesem WLAN und oeffne http://192.168.4.1/".format(wlan, pw, ch_text),
         )
 
     def _apply_board_name(self, mp):
@@ -1292,6 +1320,30 @@ class IpadDeployWorker(QThread):
             return False, str(e)
         try:
             return self._run("", [*mp, "connect", self.port, "cp", tmp_path, ":ap_password.txt"])
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    def _apply_txpower(self, mp):
+        """Schreibt ap_txpower.txt (gewählte Leistung) oder entfernt sie (Standard aus boot.py)."""
+        import subprocess, tempfile
+        if self.txpower is None:
+            self.log.emit("Sendeleistung: Standard aus boot.py ({:g} dBm).\n".format(
+                ipad_wlan.read_default_txpower(self.firmware_dir)))
+            subprocess.run([*mp, "connect", self.port, "fs", "rm", ":ap_txpower.txt"],
+                           capture_output=True, text=True, timeout=30)
+            return True, ""
+        self.log.emit("Setze Sendeleistung {:g} dBm ...\n".format(self.txpower))
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tmp:
+                tmp.write("{:g}".format(self.txpower))
+                tmp_path = tmp.name
+        except Exception as e:
+            return False, str(e)
+        try:
+            return self._run("", [*mp, "connect", self.port, "cp", tmp_path, ":ap_txpower.txt"])
         finally:
             try:
                 os.unlink(tmp_path)
