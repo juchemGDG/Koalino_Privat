@@ -112,13 +112,15 @@ def start_ap():
     return ap
 
 
-def stop_wifi():
-    """Reiner Bluetooth-Modus: beide WLAN-Schnittstellen aus (spart Strom und RAM)."""
-    for iface in (network.STA_IF, network.AP_IF):
-        try:
-            network.WLAN(iface).active(False)
-        except OSError:
-            pass
+def skip_wifi():
+    """Reiner Bluetooth-Modus: WLAN bleibt aus.
+
+    Hier bewusst KEIN network.WLAN(...).active(False): Schon das Anlegen der
+    Schnittstelle initialisiert den WLAN-Treiber, und danach scheitert auf
+    dem ESP32-C3 bluetooth.BLE().active(True) dauerhaft mit OSError EIO
+    (getestet: MicroPython 1.29, ESP32-C3 Super Mini). Nach dem Einschalten
+    bzw. dem Hard-Reset am Ende des Deploys ist das WLAN ohnehin aus.
+    """
     print("WLAN aus (Bluetooth-Modus) – Board:", cfg.board_label())
 
 

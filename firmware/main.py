@@ -446,6 +446,7 @@ async def main():
         except Exception as e:
             # z. B. Firmware ohne Bluetooth oder zu wenig RAM
             print("Bluetooth nicht gestartet:", e)
+            sys.print_exception(e)   # Stelle des Fehlers fuer die Diagnose per USB
             if not wifi:
                 # Reiner BLE-Modus ohne BLE waere unerreichbar -> WLAN als Rueckfall
                 print("Rueckfall: starte WLAN-Accesspoint")

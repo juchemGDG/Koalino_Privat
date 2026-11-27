@@ -80,7 +80,6 @@ _NOTIFY_PER_LOOP = const(8)
 _POLL_MS = const(20)
 _WRONG_PASSWORD_DELAY_MS = const(500)   # bremst Durchprobieren von Passwoertern
 
-
 def _adv_field(adv_type, value):
     return bytes((len(value) + 1, adv_type)) + value
 
@@ -113,7 +112,7 @@ class BoardService:
         self._wsize = 0        # ... und bisher geschriebene Bytes
 
         self._ble = bluetooth.BLE()
-        self._ble.active(True)
+        self._ble.active(True)   # EIO auf dem C3, wenn das WLAN angehalten wurde (wifi_ap.skip_wifi)
         for key, value in (("gap_name", name), ("mtu", 247)):
             try:
                 self._ble.config(**{key: value})

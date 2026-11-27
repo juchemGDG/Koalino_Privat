@@ -10,4 +10,4 @@ import wifi_ap
 if board_settings.wifi_enabled():
     wifi_ap.start_ap()
 else:
-    wifi_ap.stop_wifi()
+    wifi_ap.skip_wifi()   # WLAN nicht anfassen, sonst startet BLE nicht (siehe dort)

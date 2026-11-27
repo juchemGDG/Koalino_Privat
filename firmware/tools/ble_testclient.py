@@ -35,16 +35,35 @@ except ImportError:
 DEFAULT_PASSWORD = "mint2026"
 
 
-async def scan(timeout=5.0):
-    found = await BleakScanner.discover(timeout=timeout, service_uuids=[P.SERVICE_UUID],
-                                        return_adv=True)
-    boards = sorted(((adv.rssi, adv.local_name or dev.name or "?", dev)
-                     for dev, adv in found.values()), key=lambda x: -x[0])
-    return boards
+async def scan(timeout=6.0, want=None):
+    """Boards mit unserer Dienst-UUID, stärkstes Signal zuerst.
+
+    Der Name steht in der Scan-Antwort, die oft erst nach dem ersten
+    Werbepaket kommt: Namen deshalb über alle Pakete merken. Mit ``want``
+    endet die Suche, sobald dieses Board gefunden ist.
+    """
+    boards = {}   # Adresse -> [rssi, name, dev]
+    done = asyncio.Event()
+
+    def on_adv(dev, adv):
+        if P.SERVICE_UUID not in [u.lower() for u in adv.service_uuids]:
+            return
+        entry = boards.setdefault(dev.address, [adv.rssi, None, dev])
+        entry[0], entry[2] = adv.rssi, dev
+        entry[1] = adv.local_name or dev.name or entry[1]
+        if want is not None and entry[1] == want:
+            done.set()
+
+    async with BleakScanner(on_adv, service_uuids=[P.SERVICE_UUID]):
+        try:
+            await asyncio.wait_for(done.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+    return sorted(((r, n or "?", d) for r, n, d in boards.values()), key=lambda x: -x[0])
 
 
 async def find(name):
-    for rssi, board_name, dev in await scan():
+    for rssi, board_name, dev in await scan(timeout=10.0 if name else 6.0, want=name):
         if name is None or board_name == name:
             return dev, board_name
     sys.exit("Kein Board gefunden" + (" mit Namen " + name if name else "") + ".")
