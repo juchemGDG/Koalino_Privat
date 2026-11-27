@@ -11,15 +11,56 @@
 # Nebenlaeufigkeit: Der BLE-IRQ-Handler laeuft ueber den MicroPython-Scheduler
 # zwischen beliebigen Bytecodes. Er haengt empfangene Bytes nur an eine Liste
 # an (append/pop sind atomar) und zaehlt bei Verbindungswechseln eine
-# Sitzungsnummer hoch; alles andere erledigt die asyncio-Task _loop().
+# Sitzungsnummer hoch; alles andere erledigt die asyncio-Task _loop() –
+# auch die Dateibefehle (LIST/READ/WRITE/DELETE), nie der IRQ-Handler.
+#
+# Dateien: hoechstens ein Stueck (4 KB) liegt im RAM. WRITE schreibt in
+# <pfad>.part und benennt erst nach dem letzten Stueck um; bricht die
+# Verbindung ab, bleibt die alte Datei unveraendert.
 
 import bluetooth
 import json
+import os
 import sys
 import uasyncio as asyncio
 from micropython import const
 
 import ble_proto as P
+
+_S_IFDIR = const(0x4000)
+_ENOENT = const(2)
+_EEXIST = const(17)
+_ENOSPC = const(28)
+_MAX_LIST_JSON = const(8000)   # FILES-Antwort darueber kuerzen ("truncated")
+
+# Ohne diese Dateien waere das Board nicht mehr per WLAN/BLE erreichbar
+# (oder liefe mit anderem Namen/Passwort/Funkmodus): WRITE/DELETE -> "denied".
+_PROTECTED = (
+    "/boot.py", "/main.py", "/ble_service.py", "/ble_proto.py",
+    "/wifi_ap.py", "/board_settings.py",
+    "/ap_password.txt", "/ap_name.txt", "/ap_txpower.txt", "/radio_mode.txt",
+)
+_PROTECTED_DIRS = ("/www",)   # Weboberflaeche (WLAN-Editor)
+
+_MSG_BUSY = "Gerade läuft ein Programm. Bitte erst stoppen."
+_MSG_NOT_FOUND = "Die Datei gibt es auf dem Board nicht."
+_MSG_DENIED = "Diese Datei gehört zur Board-Software und kann nicht geändert werden."
+_MSG_FULL = "Der Speicher des Boards ist voll."
+
+
+def _is_protected(path):
+    """path normalisiert. Auch "/" und die geschuetzten Ordner selbst."""
+    low = path.lower()   # FAT-Dateisysteme ignorieren Gross-/Kleinschreibung
+    if low == "/" or low in _PROTECTED:
+        return True
+    for d in _PROTECTED_DIRS:
+        if low == d or low.startswith(d + "/"):
+            return True
+    return False
+
+
+def _errno(e):
+    return e.args[0] if e.args else 0
 
 _IRQ_CENTRAL_CONNECT = const(1)
 _IRQ_CENTRAL_DISCONNECT = const(2)
@@ -66,6 +107,10 @@ class BoardService:
         self._authorized = False
         self._since = 0
         self._was_running = False
+        self._root = ""        # Praefix fuer Dateipfade (nur Tests setzen ihn)
+        self._wpath = None     # laufendes WRITE: Pfad (normalisiert) ...
+        self._wfile = None     # ... offene <pfad>.part ...
+        self._wsize = 0        # ... und bisher geschriebene Bytes
 
         self._ble = bluetooth.BLE()
         self._ble.active(True)
@@ -132,6 +177,7 @@ class BoardService:
     async def _step(self):
         if self._session != self._seen_session:
             self._seen_session = self._session
+            self._abort_write()   # abgebrochene Uebertragung: alte Datei bleibt
             self._reader.reset()
             self._out = bytearray()
             self._authorized = False
@@ -174,6 +220,7 @@ class BoardService:
             except Exception:
                 self._error(P.ERR_ENCODING, "Der Programmtext ist kein gültiges UTF-8.")
                 return
+            self._abort_write()   # das Programm soll keine halbe .part-Datei sehen
             err = self._start_program(code)
             if err:
                 self._error(P.ERR_BUSY, err)
@@ -187,8 +234,242 @@ class BoardService:
             self._pump_output()
             self._status(False, reset)
             self._flush()   # vor dem Neustart noch rausschicken (reset_soon wartet 300 ms)
+        elif ftype in (P.CMD_LIST, P.CMD_READ, P.CMD_WRITE, P.CMD_DELETE):
+            if self._is_running():
+                # Das Programm koennte dieselben Dateien gerade schreiben.
+                self._abort_write()
+                self._error(P.ERR_BUSY, _MSG_BUSY)
+            elif ftype == P.CMD_LIST:
+                self._cmd_list(payload)
+            elif ftype == P.CMD_READ:
+                self._cmd_read(payload)
+            elif ftype == P.CMD_WRITE:
+                self._cmd_write(payload)
+            else:
+                self._cmd_delete(payload)
         else:
             self._error(P.ERR_BAD_FRAME, "Unbekannter Befehl 0x%02x." % ftype)
+
+    # ── Dateien (Merkmal "files") ────────────────────────────────────────────
+    def _fs(self, path):
+        return self._root + path
+
+    def _path_arg(self, raw):
+        """Pfad aus Nutzdaten -> normalisiert; None nach gesendetem Fehler."""
+        try:
+            text = bytes(raw).decode("utf-8")
+        except Exception:
+            self._error(P.ERR_BAD_FRAME, "Der Dateiname ist kein gültiges UTF-8.")
+            return None
+        try:
+            return P.normalize_path(text)
+        except ValueError:
+            self._error(P.ERR_NOT_FOUND, _MSG_NOT_FOUND)
+            return None
+
+    def _stat(self, path):
+        """os.stat oder None, wenn es den Pfad nicht gibt."""
+        try:
+            return os.stat(self._fs(path))
+        except OSError:
+            return None
+
+    def _cmd_list(self, payload):
+        path = self._path_arg(payload)
+        if path is None:
+            return
+        st = self._stat(path)
+        if st is None or not st[0] & _S_IFDIR:
+            self._error(P.ERR_NOT_FOUND, "Diesen Ordner gibt es auf dem Board nicht.")
+            return
+        entries = []
+        used = 0
+        truncated = False
+        base = self._fs(path).rstrip("/") + "/"
+        try:
+            for item in os.ilistdir(self._fs(path)):
+                name = item[0]
+                if name in (".", ".."):
+                    continue
+                is_dir = bool(item[1] & _S_IFDIR)
+                size = 0
+                if not is_dir:
+                    if len(item) > 3 and item[3] >= 0:
+                        size = item[3]
+                    else:
+                        try:
+                            size = os.stat(base + name)[6]
+                        except OSError:
+                            pass
+                entry = {"name": name, "size": size, "dir": is_dir}
+                used += len(json.dumps(entry)) + 2
+                if used > _MAX_LIST_JSON:
+                    truncated = True
+                    break
+                entries.append(entry)
+        except OSError:
+            self._error(P.ERR_IO, "Der Ordner konnte nicht gelesen werden.")
+            return
+        result = {"path": path}
+        try:
+            vfs = os.statvfs(self._fs("/"))
+            result["free"] = vfs[4] * vfs[1]   # f_bavail * f_frsize
+        except Exception:
+            pass
+        result["entries"] = entries
+        if truncated:
+            result["truncated"] = True
+        self._send_json(P.EV_FILES, result)
+
+    def _cmd_read(self, payload):
+        try:
+            req = json.loads(bytes(payload).decode("utf-8"))
+            path = req["path"]
+            offset = req["offset"]
+            length = req["length"]
+            ok = (isinstance(path, str) and isinstance(offset, int) and isinstance(length, int)
+                  and offset >= 0 and length >= 0)
+        except Exception:
+            ok = False
+        if not ok:
+            self._error(P.ERR_BAD_FRAME, "Die Leseanfrage ist ungültig.")
+            return
+        try:
+            path = P.normalize_path(path)
+        except ValueError:
+            self._error(P.ERR_NOT_FOUND, _MSG_NOT_FOUND)
+            return
+        st = self._stat(path)
+        if st is None or st[0] & _S_IFDIR:
+            self._error(P.ERR_NOT_FOUND, _MSG_NOT_FOUND)
+            return
+        size = st[6]
+        n = min(length, P.MAX_READ_CHUNK)
+        try:
+            with open(self._fs(path), "rb") as f:   # kein Zustand zwischen zwei READs
+                if offset < size and n:
+                    f.seek(offset)
+                    chunk = f.read(n)
+                else:
+                    chunk = b""
+        except OSError:
+            self._error(P.ERR_IO, "Die Datei konnte nicht gelesen werden.")
+            return
+        # binaer, nicht ueber utf8_chunks: darf mitten in einem Zeichen enden
+        self._send(P.EV_DATA, P.encode_data(offset, size, chunk))
+
+    def _abort_write(self):
+        """Offene .part-Datei schliessen und loeschen (alte Datei bleibt)."""
+        if self._wfile is not None:
+            try:
+                self._wfile.close()
+            except OSError:
+                pass
+            try:
+                os.remove(self._fs(self._wpath + ".part"))
+            except OSError:
+                pass
+        self._wpath = None
+        self._wfile = None
+        self._wsize = 0
+
+    def _makedirs(self, path):
+        """Legt die Ordner oberhalb von path Schritt fuer Schritt an."""
+        parts = path.split("/")[1:-1]
+        cur = ""
+        for seg in parts:
+            cur += "/" + seg
+            try:
+                os.mkdir(self._fs(cur))
+            except OSError as e:
+                if _errno(e) != _EEXIST:
+                    raise
+
+    def _write_failed(self, e):
+        full = _errno(e) == _ENOSPC
+        self._abort_write()
+        if full:
+            self._error(P.ERR_FULL, _MSG_FULL)
+        else:
+            self._error(P.ERR_IO, "Die Datei konnte nicht geschrieben werden.")
+
+    def _cmd_write(self, payload):
+        try:
+            offset, last, raw_path, data = P.decode_write(memoryview(payload))
+        except ValueError:
+            self._error(P.ERR_BAD_FRAME, "Das Dateistück ist kaputt.")
+            return
+        try:
+            path = P.normalize_path(raw_path)
+        except ValueError:
+            self._error(P.ERR_NOT_FOUND, _MSG_NOT_FOUND)
+            return
+        if _is_protected(path):
+            self._error(P.ERR_DENIED, _MSG_DENIED)
+            return
+        # Groessere Stuecke als MAX_WRITE_CHUNK nehmen wir an, soweit der
+        # FrameReader sie durchlaesst (MAX_CODE_SIZE): sie liegen schon im RAM.
+        if offset == 0:
+            self._abort_write()   # neue Uebertragung (alte .part wird ueberschrieben)
+            try:
+                self._makedirs(path)
+                self._wfile = open(self._fs(path + ".part"), "wb")
+            except OSError as e:
+                self._wfile = None
+                self._write_failed(e)
+                return
+            self._wpath = path
+            self._wsize = 0
+        elif self._wfile is None or path != self._wpath or offset != self._wsize:
+            self._error(P.ERR_BAD_FRAME, "Das Dateistück passt nicht zur bisherigen Übertragung.")
+            return
+        try:
+            if len(data):
+                self._wfile.write(data)
+            self._wsize += len(data)
+            if last:
+                self._wfile.close()   # bleibt bis nach rename gemerkt: bei Fehler .part loeschen
+                try:
+                    os.remove(self._fs(path))
+                except OSError as e:
+                    if _errno(e) != _ENOENT:
+                        raise
+                os.rename(self._fs(path + ".part"), self._fs(path))
+        except OSError as e:
+            self._write_failed(e)
+            return
+        size = self._wsize
+        if last:
+            self._wpath = None
+            self._wfile = None
+            self._wsize = 0
+        self._send_json(P.EV_DONE, {"path": path, "size": size})
+
+    def _cmd_delete(self, payload):
+        path = self._path_arg(payload)
+        if path is None:
+            return
+        if _is_protected(path):
+            self._error(P.ERR_DENIED, _MSG_DENIED)
+            return
+        st = self._stat(path)
+        if st is None:
+            self._error(P.ERR_NOT_FOUND, _MSG_NOT_FOUND)
+            return
+        if path == self._wpath:
+            self._abort_write()
+        try:
+            if st[0] & _S_IFDIR:
+                os.rmdir(self._fs(path))
+            else:
+                os.remove(self._fs(path))
+        except OSError:
+            if st[0] & _S_IFDIR:
+                self._error(P.ERR_IO, "Der Ordner ist nicht leer.")
+            else:
+                self._error(P.ERR_IO, "Die Datei konnte nicht gelöscht werden.")
+            return
+        self._send_json(P.EV_DONE, {"path": path, "size": 0})
 
     # ── Senden ───────────────────────────────────────────────────────────────
     def _send(self, ftype, payload=b""):
@@ -212,6 +493,7 @@ class BoardService:
             "authorized": self._authorized,
             "running": self._is_running(),
             "max_code": P.MAX_CODE_SIZE,
+            "features": P.FEATURES,
         })
 
     def _pump_output(self):

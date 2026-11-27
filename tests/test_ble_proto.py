@@ -93,3 +93,66 @@ def test_encode_frame_limits():
     with pytest.raises(ValueError):
         P.encode_frame(P.CMD_RUN, b"x" * (P.MAX_PAYLOAD + 1))
     assert P.encode_frame(P.CMD_INFO) == b"\x04\x00\x00"
+
+
+# ── Dateien (Merkmal "files") ─────────────────────────────────────────────
+def test_vectors_file_is_current():
+    """docs/ble_testvektoren.json entspricht dem Generator (nicht von Hand geändert)."""
+    sys.path.insert(0, str(ROOT / "firmware" / "tools"))
+    import gen_ble_testvektoren as gen
+    assert json.loads(json.dumps(gen.build())) == VECTORS
+
+
+def test_file_features_and_constants():
+    assert P.FEATURES == ["files"]
+    assert (P.CMD_LIST, P.CMD_READ, P.CMD_WRITE, P.CMD_DELETE) == (6, 7, 8, 9)
+    assert (P.EV_FILES, P.EV_DATA, P.EV_DONE) == (0x86, 0x87, 0x88)
+    assert P.MAX_READ_CHUNK == P.MAX_WRITE_CHUNK == 4096
+
+
+@pytest.mark.parametrize("vec", VECTORS["write_decode"], ids=lambda v: v["desc"])
+def test_decode_write_vectors(vec):
+    offset, last, path, data = P.decode_write(bytes.fromhex(vec["payload_hex"]))
+    assert (offset, last, path, bytes(data).hex()) == (
+        vec["offset"], vec["last"], vec["path"], vec["data_hex"])
+
+
+def test_write_roundtrip_and_data():
+    payload = P.encode_write(123456, False, "/lib/grüße.py", bytes(range(256)))
+    assert P.decode_write(payload) == (123456, False, "/lib/grüße.py", bytes(range(256)))
+    assert P.decode_write(memoryview(payload))[2] == "/lib/grüße.py"
+    assert P.decode_data(P.encode_data(4096, 4100, b"1;2\n")) == (4096, 4100, b"1;2\n")
+    assert P.decode_data(P.encode_data(9, 9, b"")) == (9, 9, b"")
+
+
+@pytest.mark.parametrize("payload", [
+    b"",                                            # leer
+    b"\x00\x00\x00\x00\x01",                        # Kopf zu kurz
+    b"\x00\x00\x00\x00\x01\x05/a",                  # Pfadlänge über das Ende hinaus
+    b"\x00\x00\x00\x00\x01\x02\xff\xfe",            # Pfad kein UTF-8
+    b"\x00\x00\x00\x00\x01\x02\xc3",                # abgeschnittenes Zeichen + zu kurz
+], ids=["leer", "kopf", "pfadlaenge", "utf8", "halbes-zeichen"])
+def test_decode_write_broken(payload):
+    with pytest.raises(ValueError):
+        P.decode_write(payload)
+
+
+def test_encode_write_path_too_long():
+    with pytest.raises(ValueError):
+        P.encode_write(0, True, "/" + "a" * 255)
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("", "/"), ("/", "/"), ("messung.csv", "/messung.csv"), ("//lib//a.py", "/lib/a.py"),
+    ("/lib/", "/lib"), ("lib/nit/x.py", "/lib/nit/x.py"), (b"/m\xc3\xbcll.csv", "/müll.csv"),
+])
+def test_normalize_path(raw, want):
+    assert P.normalize_path(raw) == want
+
+
+@pytest.mark.parametrize("raw", [
+    "../x", "/lib/../boot.py", "..", "/./a", "a/.", "a\\b", "a\x00b", "/" + "x" * 300,
+])
+def test_normalize_path_rejects(raw):
+    with pytest.raises(ValueError):
+        P.normalize_path(raw)

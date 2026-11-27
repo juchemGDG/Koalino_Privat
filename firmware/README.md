@@ -48,7 +48,18 @@ vom Mac/PC aus:
 pip install bleak
 python firmware/tools/ble_testclient.py scan
 python firmware/tools/ble_testclient.py run mein_programm.py --name NIT-ESP32-01
+# Dateien (Merkmal "files"): auflisten, holen, aufspielen, löschen
+python firmware/tools/ble_testclient.py ls /lib --name NIT-ESP32-01
+python firmware/tools/ble_testclient.py get messung.csv --name NIT-ESP32-01
+python firmware/tools/ble_testclient.py put nit_test.py /lib/nit_test.py --name NIT-ESP32-01
+python firmware/tools/ble_testclient.py rm messung.csv --name NIT-ESP32-01
 ```
+
+Firmware-Dateien (`boot.py`, `main.py`, `ble_*.py`, `wifi_ap.py`,
+`board_settings.py`, `ap_*.txt`, `radio_mode.txt`, `/www`) kann die App lesen,
+aber nicht überschreiben oder löschen. Nach Änderungen am Protokoll
+`python firmware/tools/gen_ble_testvektoren.py` ausführen (erzeugt
+`docs/ble_testvektoren.json`).
 
 Die Oberfläche ist eigenständig (kein Blockly, keine externen Dateien) und
 damit nur wenige KB groß.
