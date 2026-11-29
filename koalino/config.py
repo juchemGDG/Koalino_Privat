@@ -319,7 +319,7 @@ def tool_command(module: str) -> list[str]:
 
 
 APP_NAME = "Koalino"
-APP_VERSION = "1.16.0"
+APP_VERSION = "1.16.1"
 
 
 def dev_tools_enabled() -> bool:
