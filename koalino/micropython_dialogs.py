@@ -933,14 +933,14 @@ class FlashDialog(QDialog):
                 "Falls die Erkennung fehlschlägt: v1/v2-HEX lokal auswählen."
             )
             self._hint_lbl.setVisible(True)
-            self._microbit_mode_lbl.setVisible(True)
-            self._microbit_mode.setVisible(True)
         else:
             self._rb_online.setText("Neueste Firmware automatisch von micropython.org laden")
             self._hint_lbl.setVisible(False)
-            self._microbit_mode_lbl.setVisible(False)
-            self._microbit_mode.setVisible(False)
 
+        # Für jedes Board setzen – sonst bliebe die Zeile nach micro:bit → Pico stehen.
+        is_microbit = self._flash_cmd == "microbit"
+        self._microbit_mode_lbl.setVisible(is_microbit)
+        self._microbit_mode.setVisible(is_microbit)
         self._port_group.setVisible(not self._is_uf2)
 
         ext = ".uf2" if self._flash_cmd == "rp2" else ".hex" if self._flash_cmd == "microbit" else ".bin"
