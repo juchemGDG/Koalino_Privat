@@ -735,6 +735,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._py_site_panel = PySitePanel()
         self._ai_stack.addWidget(self._py_site_panel)
         self._py_site_panel.close_requested.connect(self._toggle_py_site)
+        self._py_site_panel.insert_into_editor_requested.connect(self._on_worksheet_insert_code)
         self._ai_stack.addWidget(self._fobizz_panel)
         self._debug_log_panel.restore_requested.connect(self._restore_last_good)
         self._debug_log_panel.pin_requested.connect(self._pin_snapshot)

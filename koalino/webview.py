@@ -9,12 +9,18 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QMessageBox
 
 try:
-    from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+    from PyQt6.QtWebEngineCore import (
+        QWebEnginePage,
+        QWebEngineProfile,
+        QWebEngineScript,
+        QWebEngineSettings,
+    )
     from PyQt6.QtWebEngineWidgets import QWebEngineView
     HAS_WEBENGINE = True
 except Exception:
     HAS_WEBENGINE = False
-    QWebEnginePage = QWebEngineProfile = QWebEngineSettings = QWebEngineView = None
+    QWebEnginePage = QWebEngineProfile = QWebEngineScript = None
+    QWebEngineSettings = QWebEngineView = None
 
 from .config import THEME
 
