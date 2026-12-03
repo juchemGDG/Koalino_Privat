@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QListWidget, QListWidgetItem, QProgressBar,
 )
 
+from . import ble_board
 from .config import THEME, tool_command
 from .qt_utils import retain_thread
 
@@ -318,7 +319,21 @@ class DeviceListWorker(QThread):
         last = next((ln.strip() for ln in reversed(raw.splitlines()) if ln.strip()), raw)
         return last[:200]
 
+    def _run_ble(self):
+        try:
+            board = ble_board.client(self._port)
+            listing = board.list_dir(self._subdir)
+        except ble_board.BoardError as e:
+            self.error.emit(str(e))
+            return
+        self.firmware_info.emit(f"{board.info.get('micropython', '?')} auf "
+                                f"{board.info.get('platform', '?')} (Bluetooth)")
+        self.result.emit([(e["name"], str(e["size"]), e["dir"]) for e in listing["entries"]])
+
     def run(self):
+        if ble_board.is_ble(self._port):
+            self._run_ble()
+            return
         # Verzeichnis, das gelistet werden soll (als Python-Literal eingebettet).
         code = (
             "import os, sys\n"
@@ -424,7 +439,7 @@ class _DeviceCmdWorker(QThread):
         err = ""
         for attempt in range(self._ATTEMPTS):
             try:
-                r = subprocess.run(
+                r = ble_board.run(
                     self._args, capture_output=True, text=True, timeout=self._timeout,
                 )
             except subprocess.TimeoutExpired:
@@ -640,6 +655,7 @@ class DeviceFilePanel(QWidget):
         # der Pfad eines vorigen Controllers ist sonst evtl. ungültig.
         if port != self._port:
             self._cwd = ""
+            self._hide_storage()
         self._port = port
         if not port:
             self._cwd = ""

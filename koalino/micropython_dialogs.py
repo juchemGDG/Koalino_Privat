@@ -1468,9 +1468,9 @@ def _ensure_remote_lib_dir(port: str) -> str:
     EEXIST gilt als Erfolg. Andere Fehler werden nur gemeldet – die
     nachfolgenden cp-Befehle melden ein echtes Problem ohnehin.
     """
-    import subprocess
+    from . import ble_board
     try:
-        mk = subprocess.run(
+        mk = ble_board.run(
             [*tool_command("mpremote"), "connect", port, "mkdir", ":lib"],
             capture_output=True, text=True, timeout=30,
         )
@@ -1489,9 +1489,9 @@ def _copy_to_remote_lib(port: str, name: str, local_path: str) -> tuple[bool, st
 
     Rückgabe ``(ok, fehlermeldung)``.
     """
-    import subprocess
+    from . import ble_board
     try:
-        res = subprocess.run(
+        res = ble_board.run(
             [*tool_command("mpremote"), "connect", port,
              "cp", local_path, f":lib/{name}"],
             capture_output=True, text=True, timeout=30,
@@ -1774,8 +1774,11 @@ class LibraryManagerDialog(QDialog):
 
     def _refresh_ports(self):
         import serial.tools.list_ports
+        from . import ble_board
         self._port_combo.clear()
         ports = [p.device for p in serial.tools.list_ports.comports()]
+        if ble_board.is_ble(self._port):
+            ports.insert(0, self._port)
         if not ports:
             self._port_combo.addItem("Kein Gerät")
         else:

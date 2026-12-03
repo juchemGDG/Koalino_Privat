@@ -90,6 +90,7 @@ class PortPicker(QToolButton):
     """
 
     currentIndexChanged = pyqtSignal(int)
+    bluetooth_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -151,6 +152,9 @@ class PortPicker(QToolButton):
             act.setChecked(i == self._index)
             act.setEnabled(data is not None)
             act.triggered.connect(lambda _c=False, idx=i: self._choose(idx))
+        self._menu.addSeparator()
+        self._menu.addAction("Bluetooth-Board verbinden …").triggered.connect(
+            lambda _c=False: self.bluetooth_requested.emit())
 
     def _choose(self, index: int):
         changed = index != self._index

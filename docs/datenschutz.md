@@ -1,6 +1,6 @@
 # Datenschutz in Koalino
 
-Stand: Koalino 1.16.1, Entwicklungsstand nach dem Code-Check vom November 2026. Dieses Dokument richtet sich an Lehrkräfte und
+Stand: Koalino 1.16.2, Entwicklungsstand nach dem Code-Check vom November 2026. Dieses Dokument richtet sich an Lehrkräfte und
 Administratorinnen und Administratoren, die Koalino an einer Schule einsetzen. Es
 beschreibt sachlich, welche Daten das Programm wohin schickt und was es lokal
 speichert. Es ist keine Rechtsberatung und ersetzt nicht die Prüfung durch die
@@ -121,7 +121,7 @@ entfernen.
 
 Das Board ist je nach Funkmodus (Deploy-Dialog) über ein eigenes **WLAN**
 (`NIT-ESP32-…` bzw. `NIT-PICO-…`, Weboberfläche), über **Bluetooth LE** (für die
-Koalino-iPad-App) oder über beides erreichbar. In allen Fällen gilt:
+Koalino-iPad-App und Koalino am Rechner) oder über beides erreichbar. In allen Fällen gilt:
 
 - **Keine Verbindung zum Schulnetz oder ins Internet.** Das Board spricht nur mit
   dem Gerät, das direkt mit ihm verbunden ist. Es gibt keinen Server und keine Cloud.
@@ -172,6 +172,9 @@ Messdateien vorher gelöscht werden (iPad-App oder Thonny).
 - Überschreiben und Löschen der Firmware-Dateien sperrt das Board. Das schützt vor
   versehentlichem Aussperren, ist aber kein Zugriffsschutz für Daten.
 - Solange ein Programm läuft, sind die Dateibefehle gesperrt.
+- Koalino am Rechner kann sich genauso verbinden („Bluetooth-Board verbinden …“ in der
+  Geräte-Auswahl) und hat dann dieselben Rechte. Es sucht nur nach Boards, solange der
+  Dialog offen ist, und speichert weder das Passwort noch gefundene Geräte.
 
 **Auf dem iPad:**
 
@@ -202,3 +205,4 @@ Messdateien vorher gelöscht werden (iPad-App oder Thonny).
 |---|---|
 | 2026-11-09 | Erstfassung nach dem Code-Check (docs/code_review_2026-11.md). Löschfristen für Offline-Kopien und Stände aktiviert, IP-Adresse aus dem Fehlerbericht entfernt, Ollama-Pfad entfernt. Neu: Abschnitt „Lokale Daten“ in den Einstellungen und Option „Datenauswertung immer offline“. |
 | 2026-11-29 | Version 1.16.1: Abschnitt 5 um Bluetooth (iPad-App), Dateizugriff über Bluetooth, auf dem Board verbleibende Daten und den Weg der Dateien auf dem iPad ergänzt. |
+| 2026-12-03 | Version 1.16.2: Abschnitt 5: Koalino am Rechner kann Boards ebenfalls über Bluetooth programmieren. |

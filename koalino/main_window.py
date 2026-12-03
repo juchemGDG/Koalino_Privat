@@ -47,7 +47,7 @@ from .file_panel import FilePanel, DeviceFilePanel, DeviceListWorker
 from .console_panel import ConsolePanel, ProcessRunner, MicroPythonRunner
 from .icons import make_icon
 from .qt_utils import retain_thread, find_logo
-from . import offline_cache
+from . import ble_board, offline_cache
 from .block_panel import BlockEditorWindow
 from .parsons_panel import ParsonsWindow
 from .ais_chat_panel import AisChatPanel
@@ -180,6 +180,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._last_run_file: str | None = None  # zuletzt gestartete Datei (für <stdin>-Tracebacks)
         self._user_stopped = False             # True wenn Lauf per Stopp-Knopf beendet
         self._port_busy = False     # verhindert gleichzeitige mpremote-Prozesse
+        self._ble_ports: list[str] = []   # verbundene Bluetooth-Boards ("ble:<Name>")
         self._device_cmd_busy = False  # Datei-Vorgang im Controller-Panel läuft
         self._cfg = AppSettings()   # alle Einstellungen (Standardwerte; _load_persistent_settings liest QSettings)
         # Fehlersuche (Konsole, Fehlerprotokoll, Hilfe) immer nach dem Cheatsheet Klasse 8/9 –
@@ -451,6 +452,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._port_combo = PortPicker()
         self._port_combo.apply_theme()
         self._port_combo.currentIndexChanged.connect(self._on_port_selected)
+        self._port_combo.bluetooth_requested.connect(self._connect_bluetooth)
         self._port_combo_act = tb.addWidget(self._port_combo)
 
         self._port_refresh_act = tbtn("", self._refresh_ports, "Geräte aktualisieren", "refresh")
@@ -812,7 +814,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     def _device_program_running(self) -> bool:
         """Läuft gerade ein Programm auf dem Controller (hält den Port offen)?"""
         proc = self._process
-        return isinstance(proc, MicroPythonRunner) and proc.isRunning()
+        return isinstance(proc, (MicroPythonRunner, ble_board.BleRunner)) and proc.isRunning()
 
     def _retire_process(self):
         """Alten self._process sicher aufbewahren bis QThread.finished feuert.
@@ -1273,6 +1275,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             self._left_splitter.setSizes([300, 250])
         else:
             self._port_scan_timer.stop()
+            ble_board.release_others(None)   # andere Geräte sollen das Board wieder finden
             self._status_mode.setText("Python (lokal)")
             self._file_panel.set_device_connected(False)
             self._device_panel.refresh("")
@@ -1524,7 +1527,8 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
                     "⚠  Der Controller ist gerade beschäftigt (Dateiliste, Download "
                     "oder Upload). Bitte einen Moment warten und erneut starten.\n")
                 return
-            self._process = MicroPythonRunner(port, run_file)
+            runner = ble_board.BleRunner if ble_board.is_ble(port) else MicroPythonRunner
+            self._process = runner(port, run_file)
         self._process.output.connect(self._on_process_output)
         self._process.finished_run.connect(self._on_process_done)
         self._process.start()
@@ -2487,7 +2491,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
 
     def _flash_firmware(self):
         from .micropython_dialogs import FlashDialog
-        dlg = FlashDialog(self._board, self, port=self._get_serial_port(silent=True))
+        dlg = FlashDialog(self._board, self, port=self._get_serial_port(silent=True, usb_only=True))
         dlg.exec()
         if dlg.flashed:
             # Frisch geflasht: Dateiliste des Controllers neu einlesen
@@ -2512,7 +2516,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         Setzt ein bereits geflashtes MicroPython voraus; kopiert boot.py,
         main.py und www/ per mpremote und startet den Controller neu.
         """
-        port = self._get_serial_port()
+        port = self._get_serial_port(usb_only=True)
         if not port:
             return
         fw_dir = self._ipad_firmware_dir()
@@ -2871,6 +2875,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         geändert haben – das vermeidet unnötige UI-Arbeit beim Sekunden-Polling.
         """
         _note(f"Port-Scan ausgewertet: {[d for d, _ in ports]}")
+        ports = list(ports) + [(p, self._ble_label(p)) for p in self._ble_ports]
         current = self._port_combo.currentData()
         existing = [self._port_combo.itemData(i) for i in range(self._port_combo.count())]
         new_devices = [d for d, _ in ports] if ports else [None]
@@ -2888,6 +2893,8 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         else:
             for device, desc in ports:
                 label = f"{device}  ({desc})" if desc and desc != device else device
+                if ble_board.is_ble(device):
+                    label = desc
                 self._port_combo.addItem(label, device)
         self._port_combo.blockSignals(False)
 
@@ -2910,6 +2917,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     def _on_port_selected(self, index: int):
         """Wird aufgerufen wenn der Nutzer ein Gerät auswählt – liest Firmware-Version."""
         port = self._port_combo.itemData(index)
+        ble_board.release_others(port)
         if not port:
             self._status_mode.setText("MicroPython")
             self._file_panel.set_device_connected(False)
@@ -2918,9 +2926,42 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._file_panel.set_device_connected(True)
         self._device_panel.refresh(port)
 
-    def _get_serial_port(self, silent: bool = False) -> str | None:
-        """Gibt den aktuell in der Toolbar gewählten Port zurück."""
+    @staticmethod
+    def _ble_label(port: str) -> str:
+        return f"{port.removeprefix(ble_board.PREFIX)}  (Bluetooth)"
+
+    def _connect_bluetooth(self):
+        """Bluetooth-Board suchen, anmelden und als Gerät auswählen."""
+        if self._device_program_running():
+            QMessageBox.information(self, "Bluetooth", "Bitte zuerst das laufende Programm stoppen.")
+            return
+        from .ble_dialog import BleConnectDialog
+        dlg = BleConnectDialog(self._ipad_firmware_dir(), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dlg.port not in self._ble_ports:
+            self._ble_ports.append(dlg.port)
+        if self._port_combo.findData(dlg.port) < 0:
+            if self._port_combo.currentData() is None:
+                self._port_combo.clear()   # Platzhalter „Kein Gerät“
+            self._port_combo.addItem(self._ble_label(dlg.port), dlg.port)
+        index = self._port_combo.findData(dlg.port)
+        self._port_combo.setCurrentIndex(index)
+        self._on_port_selected(index)
+
+    def _get_serial_port(self, silent: bool = False, usb_only: bool = False) -> str | None:
+        """Gibt den aktuell in der Toolbar gewählten Port zurück.
+
+        ``usb_only``: für Vorgänge, die über Bluetooth nicht gehen (Firmware aufspielen).
+        """
         port = self._port_combo.currentData() if hasattr(self, "_port_combo") else None
+        if usb_only and ble_board.is_ble(port):
+            if not silent:
+                QMessageBox.information(
+                    self, "USB-Kabel nötig",
+                    "Das geht nicht über Bluetooth. Bitte den Controller per USB anschließen "
+                    "und in der Toolbar auswählen.")
+            return None
         if not port and not silent:
             QMessageBox.warning(
                 self, "Kein Gerät",
@@ -3410,6 +3451,8 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
                     event.ignore()
                     return
                 break
+        # Zuerst: Bluetooth-Threads warten sonst auf den hier blockierten GUI-Thread
+        ble_board.shutdown()
         # Laufende QThreads synchron beenden bevor Python-GC greift
         if self._process and self._process.isRunning():
             self._process.terminate_process()

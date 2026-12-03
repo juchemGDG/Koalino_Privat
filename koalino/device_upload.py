@@ -8,11 +8,11 @@ draußen.
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from . import ble_board
 from .config import tool_command
 
 # Wird beim Ordner-Upload übersprungen (Müll, der nicht aufs Board gehört)
@@ -85,7 +85,7 @@ class UploadWorker(QThread):
         """mpremote mit Wiederholung, falls das Board noch beschäftigt ist."""
         r = None
         for attempt in range(_RETRIES + 1):
-            r = subprocess.run(
+            r = ble_board.run(
                 [*tool_command("mpremote"), "connect", self._port, *args],
                 capture_output=True, text=True, timeout=timeout,
             )

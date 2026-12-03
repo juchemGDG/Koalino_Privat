@@ -43,6 +43,15 @@ class ProcessRunner(QThread):
 
     def run(self):
         import codecs
+        from . import ble_board
+        if ble_board.is_ble_command(self.cmd):
+            r = ble_board.run(self.cmd, text=True)
+            if r.stdout:
+                self.output.emit(r.stdout, "stdout")
+            if r.stderr:
+                self.output.emit(r.stderr, "stderr")
+            self.finished_run.emit(r.returncode)
+            return
         try:
             self._proc = subprocess.Popen(
                 self.cmd,

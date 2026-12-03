@@ -92,6 +92,7 @@ a = Analysis(
         'PyQt6.QtWebEngineCore',
         'PyQt6.Qsci',
         'PyQt6.QtPrintSupport',   # PDF-Export des Fehlerprotokolls
+        'PyQt6.QtBluetooth',      # Boards über Bluetooth (ble_board, ble_dialog)
         'PyQt6.QtSerialPort',     # Port-Scan unter Windows (main_window._scan_ports_qt)
         'mpremote',
         'mpremote.main',
@@ -156,5 +157,8 @@ if sys.platform == 'darwin':
             'CFBundleDisplayName': 'Koalino',
             'CFBundleShortVersionString': APP_VERSION,
             'CFBundleVersion': APP_VERSION,
+            # Ohne diesen Text beendet macOS die App beim ersten Bluetooth-Zugriff.
+            'NSBluetoothAlwaysUsageDescription':
+                'Koalino verbindet sich über Bluetooth mit Controllern, um sie zu programmieren.',
         },
     )

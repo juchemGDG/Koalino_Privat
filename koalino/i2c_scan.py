@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QVBoxLayout,
 )
 
+from . import ble_board
 from .config import THEME, tool_command
 from .error_hints import detect_busy, lesetabelle
 
@@ -91,7 +92,7 @@ class _MpremoteWorker(QThread):
 
     def run(self):
         try:
-            r = subprocess.run(self._cmd, capture_output=True, timeout=SCAN_TIMEOUT)
+            r = ble_board.run(self._cmd, capture_output=True, timeout=SCAN_TIMEOUT)
             self.done.emit(r.returncode, r.stdout.decode("utf-8", "replace"),
                            r.stderr.decode("utf-8", "replace"))
         except subprocess.TimeoutExpired:
