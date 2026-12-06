@@ -120,7 +120,7 @@ def _scan_ports_qt() -> list | None:
     except ImportError:
         return None
     try:
-        ports = [(p.portName(), p.description() or p.portName())
+        ports = [(p.portName(), p.description() or p.portName(), p.serialNumber() or "")
                  for p in QSerialPortInfo.availablePorts()]
     except Exception:
         return None
@@ -146,13 +146,16 @@ class _PortScanWorker(QThread):
             from . import crash_log
             crash_log.note("Port-Scan: comports() startet")
             import serial.tools.list_ports
-            ports = [(p.device, p.description) for p in serial.tools.list_ports.comports()]
+            # Dritter Wert: Seriennummer – erkennt einen anderen Controller am selben Port
+            # (Boards mit USB im Chip, z. B. ESP32-C3, melden eine eindeutige Nummer).
+            ports = [(p.device, p.description, p.serial_number or "")
+                     for p in serial.tools.list_ports.comports()]
             if sys.platform == "darwin":
                 # Systemeigene Pseudo-Ports (Debug-Konsole, Bluetooth) sind keine Controller;
                 # USB-Geräte zuerst, damit beim ersten Befüllen nicht das falsche gewählt wird.
-                ports = [(d, t) for d, t in ports
-                         if "debug-console" not in d and "Bluetooth-Incoming" not in d]
-                ports.sort(key=lambda dt: 0 if ("usb" in dt[0].lower()) else 1)
+                ports = [p for p in ports
+                         if "debug-console" not in p[0] and "Bluetooth-Incoming" not in p[0]]
+                ports.sort(key=lambda p: 0 if ("usb" in p[0].lower()) else 1)
         except Exception:
             ports = []
         from . import crash_log
@@ -2494,8 +2497,10 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         dlg = FlashDialog(self._board, self, port=self._get_serial_port(silent=True, usb_only=True))
         dlg.exec()
         if dlg.flashed:
-            # Frisch geflasht: Dateiliste des Controllers neu einlesen
-            self._refresh_device_files_after_run()
+            # Frisch geflasht (Flash komplett gelöscht): alte Liste verwerfen, neu einlesen
+            port = self._get_serial_port(silent=True)
+            if port and self._mode == "micropython":
+                self._device_panel.refresh(port, fresh=True)
 
     def _ipad_firmware_dir(self):
         """Findet den 'firmware'-Ordner (Dev-Modus wie im PyInstaller-Bundle)."""
@@ -2874,16 +2879,32 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         Baut die Liste nur neu auf, wenn sich die erkannten Geräte tatsächlich
         geändert haben – das vermeidet unnötige UI-Arbeit beim Sekunden-Polling.
         """
-        _note(f"Port-Scan ausgewertet: {[d for d, _ in ports]}")
-        ports = list(ports) + [(p, self._ble_label(p)) for p in self._ble_ports]
+        _note(f"Port-Scan ausgewertet: {[p[0] for p in ports]}")
+        # Seriennummern merken: Wechselt sie an einem Port, steckt dort ein anderer
+        # Controller, obwohl der Portname gleich geblieben ist.
+        prev_ids = getattr(self, "_port_ids", {})
+        self._port_ids = ids = {p[0]: (p[2] if len(p) > 2 else "") for p in ports}
+        ports = [(p[0], p[1]) for p in ports] + [(p, self._ble_label(p)) for p in self._ble_ports]
         current = self._port_combo.currentData()
         existing = [self._port_combo.itemData(i) for i in range(self._port_combo.count())]
         new_devices = [d for d, _ in ports] if ports else [None]
+
+        def _swapped(port) -> bool:
+            return port in prev_ids and ids.get(port, "") != prev_ids[port]
+
+        # Der zuletzt gewählte Controller war weg und ist wieder da (neu eingesteckt):
+        # wieder auswählen, auch wenn die Auswahl inzwischen auf ein anderes Gerät fiel.
+        lost = getattr(self, "_lost_port", None)
+        if lost and lost in new_devices:
+            self._lost_port = None
+            current = lost
         if existing == new_devices:
             # Geräteliste unverändert – nur Trennungs-Status nachziehen.
             if current and current not in new_devices:
                 self._status_mode.setText("MicroPython  –  ⚠ Gerät getrennt")
                 self._file_panel.set_device_connected(False)
+            elif current and (current == lost or _swapped(current)):
+                self._select_port(current, fresh=True)
             return
 
         self._port_combo.blockSignals(True)
@@ -2905,9 +2926,16 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
                 self._port_combo.setCurrentIndex(idx)
                 self._port_combo.blockSignals(False)
                 self._file_panel.set_device_connected(True)
+                if current not in existing or _swapped(current):
+                    # Neu eingesteckt oder anderer Controller am selben Port:
+                    # alte Dateiliste verwerfen und neu einlesen.
+                    self._select_port(current, fresh=True)
             else:
                 self._status_mode.setText("MicroPython  –  ⚠ Gerät getrennt")
                 self._file_panel.set_device_connected(False)
+                # Dateiliste des abgezogenen Controllers nicht stehen lassen.
+                self._lost_port = current
+                self._device_panel.refresh("")
         elif ports:
             # Erstmalige Befüllung: ersten Port auswählen und Firmware-Version lesen
             self._on_port_selected(0)
@@ -2917,6 +2945,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     def _on_port_selected(self, index: int):
         """Wird aufgerufen wenn der Nutzer ein Gerät auswählt – liest Firmware-Version."""
         port = self._port_combo.itemData(index)
+        self._lost_port = None   # eigene Wahl geht vor: abgezogenes Gerät nicht zurückholen
         ble_board.release_others(port)
         if not port:
             self._status_mode.setText("MicroPython")
@@ -2925,6 +2954,23 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._status_mode.setText(f"MicroPython  –  {port}")
         self._file_panel.set_device_connected(True)
         self._device_panel.refresh(port)
+
+    def _select_port(self, port: str, fresh: bool = False):
+        """Wählt ``port`` in der Toolbar und liest die Dateiliste neu ein.
+
+        ``fresh``: Controller neu eingesteckt oder getauscht – die Liste des
+        vorigen sofort verwerfen.
+        """
+        idx = self._port_combo.findData(port)
+        if idx >= 0 and idx != self._port_combo.currentIndex():
+            self._port_combo.blockSignals(True)
+            self._port_combo.setCurrentIndex(idx)
+            self._port_combo.blockSignals(False)
+        ble_board.release_others(port)
+        self._status_mode.setText(f"MicroPython  –  {port}")
+        self._file_panel.set_device_connected(True)
+        if self._mode == "micropython":
+            self._device_panel.refresh(port, fresh=fresh)
 
     @staticmethod
     def _ble_label(port: str) -> str:

@@ -308,8 +308,9 @@ class DeviceListWorker(QThread):
         """Macht aus einem mpremote-Traceback eine kurze, verständliche Meldung."""
         low = raw.lower()
         if "could not enter raw repl" in low or "raw repl" in low:
-            return ("Controller gerade beschäftigt – bitte ↻ erneut versuchen "
-                    "(läuft noch ein Programm?).")
+            return ("Controller antwortet nicht – läuft noch ein Programm? Dann stoppen "
+                    "und ↻ drücken. Ist noch kein MicroPython drauf: "
+                    "MicroPython → Firmware flashen …")
         if "access is denied" in low or "zugriff verweigert" in low or "permissionerror" in low:
             return ("Der Port ist gerade belegt (läuft noch ein Programm oder ein anderer "
                     "Vorgang?). Bitte kurz warten und erneut versuchen.")
@@ -650,12 +651,24 @@ class DeviceFilePanel(QWidget):
             """
         )
 
-    def refresh(self, port: str):
+    def refresh(self, port: str, fresh: bool = False, _auto: bool = False):
+        """Liest die Dateiliste neu.
+
+        ``fresh``: Am Port hängt (vermutlich) ein frisch eingesteckter oder anderer
+        Controller – die alte Liste sofort verwerfen, statt sie bis zum Ergebnis
+        stehen zu lassen. Sonst sähe man bei einem Controller ohne MicroPython
+        dauerhaft die Dateien des vorigen.
+        """
+        if not _auto:
+            self._auto_retries = 0   # neuer Abruf, keine automatische Wiederholung
         # Bei einem anderen/getrennten Gerät zurück in die Wurzel springen –
         # der Pfad eines vorigen Controllers ist sonst evtl. ungültig.
-        if port != self._port:
+        if port != self._port or fresh:
             self._cwd = ""
             self._hide_storage()
+            self._list.clear()
+            self._list.setVisible(False)
+            self._update_title()
         self._port = port
         if not port:
             self._cwd = ""
@@ -668,7 +681,8 @@ class DeviceFilePanel(QWidget):
         # Läuft gerade ein Download/Löschen o. Ä., die Liste erst danach abrufen –
         # zwei mpremote-Prozesse am selben Port scheitern unter Windows.
         if self._cmd_busy:
-            QTimer.singleShot(700, lambda p=port: self.refresh(p) if p == self._port else None)
+            QTimer.singleShot(
+                700, lambda p=port: self.refresh(p, _auto=_auto) if p == self._port else None)
             return
         # Bereits angezeigte Dateien NICHT sofort löschen – erst beim Ergebnis
         # ersetzen. So bleibt die Liste bei einer kurzen Störung erhalten.
@@ -785,14 +799,21 @@ class DeviceFilePanel(QWidget):
         # bleibt erhalten, der Fehler war vermutlich nur vorübergehend.
         # Ein paar Sekunden später automatisch noch einmal versuchen, damit die
         # Anzeige nicht dauerhaft veraltet bleibt.
-        if self._port and self._auto_retries < 3:
+        retry = bool(self._port) and self._auto_retries < 3
+        if retry:
             self._auto_retries += 1
             port = self._port
-            QTimer.singleShot(1500, lambda: self.refresh(port) if port == self._port else None)
-        if self._list.count() > 0:
-            self._status_lbl.setVisible(False)
-            self._list.setVisible(True)
-            return
+            QTimer.singleShot(
+                1500, lambda: self.refresh(port, _auto=True) if port == self._port else None)
+            if self._list.count() > 0:
+                self._status_lbl.setVisible(False)
+                self._list.setVisible(True)
+                return
+        # Alle Versuche gescheitert: Die alte Liste stammt womöglich von einem
+        # anderen Controller (z. B. neu eingesteckt, noch ohne MicroPython) –
+        # nicht länger anzeigen, sondern den Fehler.
+        self._list.clear()
+        self._hide_storage()
         self._status_lbl.setText(f"⚠ {msg}")
         self._status_lbl.setVisible(True)
         self._list.setVisible(False)

@@ -188,6 +188,55 @@ def _dialog_style():
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# esptool-Ausgabe deuten
+# ──────────────────────────────────────────────────────────────────────────────
+# Zeilen, die esptool (v4 und v5) ausgibt, sobald die Verbindung zum Bootloader steht.
+_ESPTOOL_CONNECTED = ("Connected to ", "Chip is ", "Chip type:", "Detecting chip type")
+
+
+def _esptool_connected(line: str) -> bool:
+    return line.strip().startswith(_ESPTOOL_CONNECTED)
+
+
+BOOT_MODE_HELP = (
+    "Der Controller ist nicht in den Flash-Modus gegangen. So klappt es:\n\n"
+    "Board mit zwei Tasten (BOOT und RST/EN):\n"
+    "  1. BOOT gedrückt halten\n"
+    "  2. RST (bzw. EN) kurz drücken und wieder loslassen\n"
+    "  3. BOOT loslassen\n"
+    "  4. „Jetzt flashen“ klicken\n\n"
+    "Board mit nur einer Taste (BOOT):\n"
+    "  1. USB-Kabel abziehen\n"
+    "  2. BOOT gedrückt halten und das Kabel wieder einstecken\n"
+    "  3. BOOT loslassen\n"
+    "  4. Port mit ↻ neu wählen und „Jetzt flashen“ klicken\n\n"
+    "Alternativ: BOOT gedrückt halten, „Jetzt flashen“ klicken und erst loslassen, "
+    "wenn in der Konsole „Verbunden“ steht.\n"
+    "Klappt es immer noch nicht: anderes USB-Kabel probieren – manche Kabel "
+    "können nur laden, keine Daten übertragen."
+)
+
+
+def esptool_error_hint(returncode: int, output: str) -> str:
+    """Macht aus einem gescheiterten esptool-Lauf eine Meldung mit Lösungsweg."""
+    low = output.lower()
+    head = f"Fehler (Code {returncode})"
+    if "wrong chip argument" in low or "this chip is" in low:
+        line = next((ln.strip() for ln in output.splitlines() if "This chip is" in ln), "")
+        return (f"{head}: Falsches Board gewählt.\n{line}\n\n"
+                "Bitte oben im Dialog das passende Board auswählen und erneut flashen.")
+    if any(s in low for s in ("could not open port", "resource busy", "access is denied",
+                              "permissionerror", "errno 16")):
+        return (f"{head}: Der Port ist belegt.\n\n"
+                "Läuft noch ein Programm oder ist ein anderes Fenster (z. B. Serieller "
+                "Monitor) mit dem Controller verbunden? Bitte schließen und erneut versuchen.")
+    if returncode == 2 or "failed to connect" in low or "no serial data" in low \
+            or "wrong boot mode" in low or "invalid head of packet" in low:
+        return f"{head}: Keine Verbindung zum Controller.\n\n{BOOT_MODE_HELP}"
+    return head
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Flash-Worker
 # ──────────────────────────────────────────────────────────────────────────────
 class FlashWorker(QThread):
@@ -242,20 +291,60 @@ class FlashWorker(QThread):
                    "write_flash", "-e", "0x0", self.firmware_path]
 
         try:
-            import re
+            import re, time
             self.progress.emit(30)
+            # Gedenksekunde vor dem Verbinden: Wer den Knopf erst nach dem Klick
+            # drückt, hat so noch Zeit – das Board wird gleich beim Verbinden
+            # zurückgesetzt, und genau dann muss BOOT gedrückt sein.
+            self.log.emit("Falls dein Board es braucht: BOOT-Taste jetzt gedrückt halten …\n")
+            time.sleep(1.0)
             proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
             )
             # esptool gibt Zeilen wie "Writing at 0x... ] 31.3% 360448/1152806 bytes..."
             # aus – den echten Prozentwert auf den Fortschrittsbalken (30–99 %) mappen.
             pct_re = re.compile(r"(\d+(?:\.\d+)?)\s*%")
-            for line in proc.stdout:
-                self.log.emit(line)
+            # Blockweise statt zeilenweise lesen: „Connecting....“ endet erst mit
+            # dem Zeilenumbruch, wenn die Verbindung steht oder gescheitert ist.
+            # Zeilenweise käme der Hinweis zu spät, um BOOT richtig loszulassen.
+            buf = ""
+            output: list[str] = []
+            connecting_shown = connected_shown = False
+
+            def _connecting_hint(text: str):
+                nonlocal connecting_shown
+                if not connecting_shown and "Connecting" in text:
+                    connecting_shown = True
+                    self.log.emit("Connecting … BOOT-Taste weiter gedrückt halten, "
+                                  "bis „Verbunden“ erscheint.\n")
+
+            def _handle_line(line: str):
+                nonlocal connected_shown
+                if not line.strip():
+                    return
+                output.append(line)
+                self.log.emit(line + "\n")
+                _connecting_hint(line)
+                if not connected_shown and _esptool_connected(line):
+                    connected_shown = True
+                    self.log.emit("✓ Verbunden – du kannst die BOOT-Taste jetzt loslassen.\n")
                 m = pct_re.search(line)
                 if m:
                     frac = min(max(float(m.group(1)), 0.0), 100.0) / 100.0
                     self.progress.emit(30 + int(frac * 69))
+
+            fd = proc.stdout.fileno()
+            while True:
+                chunk = os.read(fd, 1024)
+                if not chunk:
+                    break
+                buf += chunk.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+                while "\n" in buf:
+                    line, buf = buf.split("\n", 1)
+                    _handle_line(line)
+                _connecting_hint(buf)
+            if buf:
+                _handle_line(buf)
             proc.wait()
             self.progress.emit(100)
             if proc.returncode == 0:
@@ -263,7 +352,7 @@ class FlashWorker(QThread):
                     self._wait_until_ready()
                 self.done.emit(True, "Flash erfolgreich!")
             else:
-                self.done.emit(False, f"Fehler (Code {proc.returncode})")
+                self.done.emit(False, esptool_error_hint(proc.returncode, "\n".join(output)))
         except FileNotFoundError:
             self.done.emit(False, "esptool nicht gefunden. Bitte installieren: pip install esptool")
         except Exception as e:
@@ -935,7 +1024,12 @@ class FlashDialog(QDialog):
             self._hint_lbl.setVisible(True)
         else:
             self._rb_online.setText("Neueste Firmware automatisch von micropython.org laden")
-            self._hint_lbl.setVisible(False)
+            self._hint_lbl.setText(
+                "💡 <b>ESP32:</b> Manche Boards brauchen die BOOT-Taste: gedrückt halten, "
+                "„Jetzt flashen“ klicken und erst loslassen, wenn in der Konsole "
+                "„Verbunden“ steht."
+            )
+            self._hint_lbl.setVisible(True)
 
         # Für jedes Board setzen – sonst bliebe die Zeile nach micro:bit → Pico stehen.
         is_microbit = self._flash_cmd == "microbit"
