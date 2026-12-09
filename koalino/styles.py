@@ -306,8 +306,37 @@ def _dialog_icons(t: dict) -> dict[str, str]:
     }
 
 
+# Panels (keine Dialoge), die das Dialog-Design übernehmen wollen, setzen
+# ``widget.setProperty("modernUi", True)``.
+PANEL_SCOPE = 'QWidget[modernUi="true"]'
+
+
+def _auch_fuer_panels(qss: str) -> str:
+    """Jede Regel „QDialog X …“ gilt zusätzlich für „PANEL_SCOPE X …“."""
+    import re
+
+    def regel(m: re.Match) -> str:
+        teile = m.group(1).split(",")
+        extra = []
+        for t in teile:
+            sel = t.strip().splitlines()[-1].strip() if t.strip() else ""
+            for wurzel in ("QDialog ", "QDialogButtonBox "):
+                if sel.startswith(wurzel):
+                    rest = sel[len("QDialog"):] if wurzel == "QDialog " else " " + sel
+                    extra.append(PANEL_SCOPE + rest)
+        if not extra:
+            return m.group(0)
+        return m.group(1).rstrip() + ",\n" + ",\n".join(extra) + " {"
+
+    return re.sub(r"(?m)^([^{}]+?)\s*\{", regel, qss)
+
+
 def dialog_style() -> str:
-    """QSS für Dialoge – Teil des globalen Stylesheets."""
+    """QSS für Dialoge (und angemeldete Panels) – Teil des globalen Stylesheets."""
+    return _auch_fuer_panels(_dialog_qss())
+
+
+def _dialog_qss() -> str:
     t = THEME
     ic = _dialog_icons(t)
     scroll = t.get("scroll", t["border"])
