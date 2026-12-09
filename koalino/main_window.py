@@ -46,7 +46,7 @@ from .editor_widget import CodeEditor
 from .file_panel import FilePanel, DeviceFilePanel, DeviceListWorker
 from .console_panel import ConsolePanel, ProcessRunner, MicroPythonRunner
 from .icons import make_icon
-from .qt_utils import retain_thread, find_logo
+from .qt_utils import CloseButtonTabBar, retain_thread, find_logo
 from . import ble_board, offline_cache
 from .block_panel import BlockEditorWindow
 from .parsons_panel import ParsonsWindow
@@ -686,6 +686,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
 
         # Editor-Tabs
         self._tab_widget = QTabWidget()
+        self._tab_widget.setTabBar(CloseButtonTabBar())
         self._tab_widget.setTabsClosable(True)
         self._tab_widget.tabCloseRequested.connect(self._close_tab)
         self._tab_widget.currentChanged.connect(self._on_tab_changed)

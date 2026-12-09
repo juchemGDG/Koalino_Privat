@@ -815,7 +815,8 @@ if QDialog is not None:
             self._loesung.setFont(mono)
             self._loesung.setPlaceholderText("figur.gehe(3)\nfigur.drehe_rechts()\n…")
             self._loesung.textChanged.connect(self._texte_geaendert)
-            ll.addWidget(self._loesung)
+            self._loesung.setMinimumHeight(90)
+            ll.addWidget(self._loesung, 1)
             zeile = QHBoxLayout()
             self._test_knopf = QPushButton("▶  Musterlösung testen")
             self._test_knopf.setAutoDefault(False)
@@ -823,9 +824,12 @@ if QDialog is not None:
             zeile.addWidget(self._test_knopf)
             zeile.addStretch(1)
             ll.addLayout(zeile)
+            # Ergebnis als farbiges Feld; bekommt seine volle Höhe (das Code-Feld gibt nach)
             self._test_ergebnis = QLabel("")
             self._test_ergebnis.setWordWrap(True)
             self._test_ergebnis.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._test_ergebnis.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+            self._test_ergebnis.setVisible(False)
             ll.addWidget(self._test_ergebnis)
             rechts.addWidget(loesung, 1)
 
@@ -1097,11 +1101,12 @@ if QDialog is not None:
             from . import kubix_aufgaben as ka
             maengel = self._e.maengel()
             if maengel:
-                self._test_ergebnis.setText("⚠️ " + " ".join(maengel))
+                self._zeige_test("⚠️ " + " ".join(maengel), "warnung")
                 return
             js = self._schreibe_tmp(self._e.als_daten(), dateiname_fuer(self._e.titel))
             self._test_knopf.setEnabled(False)
-            self._test_ergebnis.setText("kubix probiert die Musterlösung aus …")
+            self._zeige_test("kubix probiert die Musterlösung aus – das dauert ein paar Sekunden …",
+                             "info")
 
             def lauf():
                 try:
@@ -1115,13 +1120,29 @@ if QDialog is not None:
         def _test_fertig(self, ok: bool, res):
             self._test_knopf.setEnabled(True)
             if not ok:
-                self._test_ergebnis.setText("⚠️ " + self._kubix_meldung(res))
+                self._zeige_test("⚠️ " + self._kubix_meldung(res), "warnung")
                 return
             if res.get("ok"):
-                self._test_ergebnis.setText("✅ Die Musterlösung löst die Aufgabe, "
-                                            "und ein leeres Programm löst sie nicht.")
+                self._zeige_test("✅ Die Musterlösung löst die Aufgabe, "
+                                 "und ein leeres Programm löst sie nicht.", "ok")
             else:
-                self._test_ergebnis.setText("\n".join("❌ " + p for p in res.get("probleme", [])))
+                self._zeige_test("\n".join("❌ " + p for p in res.get("probleme", []))
+                                 or "❌ Die Musterlösung löst die Aufgabe nicht.", "fehler")
+
+        _TEST_FARBEN = {"ok": "#16a34a", "fehler": "#dc2626", "warnung": "#d97706",
+                        "info": "#2563eb"}
+
+        def _zeige_test(self, text: str, art: str = "info"):
+            """Ergebnis der Musterlösungs-Prüfung als farbiges Feld (leer = ausblenden)."""
+            lbl = self._test_ergebnis
+            lbl.setText(text)
+            lbl.setVisible(bool(text))
+            if text:
+                f = self._TEST_FARBEN.get(art, self._TEST_FARBEN["info"])
+                r, g, b = (int(f[i:i + 2], 16) for i in (1, 3, 5))
+                lbl.setStyleSheet(
+                    f"background: rgba({r},{g},{b},30); border: 1px solid rgba({r},{g},{b},120);"
+                    "border-radius: 8px; padding: 8px 10px;")
 
         # ------------------------------------------------------------------
         # Dateien
@@ -1140,7 +1161,7 @@ if QDialog is not None:
             if not self._darf_verwerfen():
                 return
             self._e, self._pfad, self._geaendert, self._rueck = Entwurf(), None, False, []
-            self._test_ergebnis.setText("")
+            self._zeige_test("")
             self._alles_anzeigen()
 
         def oeffne(self, pfad: str) -> bool:
@@ -1150,7 +1171,7 @@ if QDialog is not None:
                 QMessageBox.warning(self, "kubix", f"Die Datei lässt sich nicht öffnen:\n{ex}")
                 return False
             self._pfad, self._geaendert, self._rueck = pfad, False, []
-            self._test_ergebnis.setText("")
+            self._zeige_test("")
             self._alles_anzeigen()
             return True
 

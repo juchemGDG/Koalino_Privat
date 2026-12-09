@@ -108,12 +108,24 @@ QTabBar::tab:hover:!selected {{
 QTabBar::close-button {{
     subcontrol-position: right;
     image: url({_close_n});
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
     margin-left: 6px;
 }}
 QTabBar::close-button:hover {{
     image: url({_close_h});
+}}
+QToolButton#tabCloseButton {{
+    image: url({_close_n});
+    background: transparent;
+    border: none;
+    border-radius: 11px;
+    padding: 1px;
+    margin-left: 4px;
+}}
+QToolButton#tabCloseButton:hover {{
+    image: url({_close_h});
+    background: transparent;
 }}
 QSplitter::handle {{
     background: {t['border']};
