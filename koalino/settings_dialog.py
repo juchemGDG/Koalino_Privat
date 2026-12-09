@@ -4,21 +4,24 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
+    QDialog, QVBoxLayout, QHBoxLayout,
     QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QPushButton, QFrame,
     QComboBox, QLineEdit, QFileDialog, QButtonGroup, QRadioButton, QWidget, QScrollArea,
-    QGridLayout, QMessageBox,
+    QGridLayout, QMessageBox, QListWidget, QListWidgetItem, QStackedWidget,
 )
 
 from . import local_data
 from .app_settings import ACTIVITY_ITEMS, AppSettings
 from .qt_utils import UI_FONT_PT_DEFAULT, UI_FONT_PT_RANGE
 from .qt_utils import ThemedComboBox
+from .dialog_ui import (
+    ButtonBar, Card, SettingRow, Switch, danger, hint_label, icon_button, row_widget,
+)
 from .config import (
-    CODE_SCHEME_LABELS, MONO_FONTS, THEME,
+    CODE_SCHEME_LABELS, MONO_FONTS,
     detect_python_interpreters, python_version_label, python_has_tkinter,
 )
 
@@ -97,105 +100,6 @@ class SettingsDialog(QDialog):
         self._debug_init = (s.debug_level, s.debug_stepped, s.debug_change_hint)
         self.setWindowTitle("Einstellungen")
         self.setModal(True)
-        # Etwas breiter und mit Scrollbereich (siehe _build_ui), damit das Fenster
-        # auch auf niedrigen Auflösungen nie höher als der Bildschirm wird und der
-        # „Übernehmen“-Button immer sichtbar bleibt.
-        self.setMinimumWidth(620)
-        self.setStyleSheet(
-            f"""
-            QDialog {{
-                background: {THEME['bg_panel']};
-                color: {THEME['text']};
-            }}
-            QLabel {{
-                color: {THEME['text']};
-            }}
-            QSpinBox, QCheckBox, QComboBox, QLineEdit {{
-                background: {THEME['bg_dark']};
-                color: {THEME['text']};
-                border: 1px solid {THEME['border']};
-                border-radius: 4px;
-                padding: 3px 6px;
-            }}
-            QRadioButton {{
-                color: {THEME['text']};
-                spacing: 6px;
-            }}
-            QRadioButton::indicator {{
-                width: 14px; height: 14px; border-radius: 8px;
-                border: 2px solid {THEME['text_dim']}; background: {THEME['bg_dark']};
-            }}
-            QRadioButton::indicator:hover {{ border-color: {THEME['accent']}; }}
-            QRadioButton::indicator:checked {{
-                border: 2px solid {THEME['accent']};
-                background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
-                    stop:0 {THEME['accent']}, stop:0.5 {THEME['accent']},
-                    stop:0.6 {THEME['bg_dark']}, stop:1 {THEME['bg_dark']});
-            }}
-            QSpinBox::up-button, QSpinBox::down-button {{
-                background: {THEME['bg_panel']};
-                border: none;
-                width: 16px;
-            }}
-            QComboBox {{
-                combobox-popup: 0;
-            }}
-            QComboBox::drop-down {{
-                border: none;
-                background: {THEME['bg_panel']};
-                width: 20px;
-            }}
-            QComboBox QAbstractItemView {{
-                background: {THEME['bg_dark']};
-                color: {THEME['text']};
-                border: 1px solid {THEME['border']};
-                selection-background-color: {THEME['accent']};
-                selection-color: #fff;
-                outline: none;
-            }}
-            QComboBox QAbstractItemView::item {{
-                min-height: 24px;
-                padding: 2px 6px;
-            }}
-            QPushButton {{
-                background: {THEME['accent']};
-                color: #fff;
-                border: none;
-                border-radius: 4px;
-                padding: 6px 18px;
-                font-weight: bold;
-            }}
-            QPushButton:hover {{
-                background: {THEME['accent_hover']};
-            }}
-            QPushButton#ok, QPushButton#ok:default, QPushButton#ok:focus {{
-                background: {THEME['accent']};
-                color: #ffffff;
-                border: 1px solid {THEME['accent']};
-            }}
-            QPushButton#ok:hover, QPushButton#ok:pressed {{
-                background: {THEME['accent_hover']};
-                color: #ffffff;
-                border: 1px solid {THEME['accent_hover']};
-            }}
-            QPushButton#cancel {{
-                background: {THEME['bg_dark']};
-                color: {THEME['text']};
-            }}
-            QPushButton#cancel:hover {{
-                background: {THEME['border']};
-            }}
-            QPushButton#browse {{
-                background: {THEME['bg_dark']};
-                color: {THEME['text']};
-                padding: 4px 10px;
-                font-weight: normal;
-            }}
-            QPushButton#browse:hover {{
-                background: {THEME['border']};
-            }}
-            """
-        )
         self._build_ui(s.font_size, s.line_numbers, s.word_wrap, s.highlight_line,
                        s.autosave_secs, s.python_exec, s.scrollback,
                        s.tutor_mode, s.sketchbook, s.git_executable, s.theme,
@@ -204,18 +108,62 @@ class SettingsDialog(QDialog):
                        s.plot_x_mode, s.plot_x_min, s.plot_x_max, s.plot_style, s.ui_font_pt,
                        s.statplot_offline)
 
-    # ── Hilfsmethode: Abschnittsüberschrift ─────────────────────────────
+    # Zuletzt geöffnete Seite (nur für die Laufzeit der App)
+    _last_page = 0
+
+    # ── Hilfsmethoden für den Aufbau ────────────────────────────────────
+    def _add_page(self, icon: str, title: str, subtitle: str = "") -> QVBoxLayout:
+        """Neue Seite (mit Scrollbereich) + Eintrag in der Seitenleiste."""
+        page = QWidget()
+        page.setObjectName("page")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(28, 24, 28, 24)
+        lay.setSpacing(14)
+        head = QLabel(title)
+        head.setObjectName("pageTitle")
+        lay.addWidget(head)
+        if subtitle:
+            sub = hint_label(subtitle)
+            sub.setStyleSheet("font-size: 12px;")
+            lay.addWidget(sub)
+            lay.addSpacing(2)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+        self._pages.addWidget(scroll)
+        item = QListWidgetItem(f"{icon}   {title}")
+        item.setSizeHint(QSize(0, 36))
+        self._nav.addItem(item)
+        self._page_layouts.append(lay)
+        return lay
+
     @staticmethod
-    def _section(label: str) -> tuple:
-        title = QLabel(label)
-        title.setStyleSheet(
-            f"color:{THEME['text_dim']}; font-size:11px; font-weight:bold; letter-spacing:1px;"
-        )
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"background:{THEME['border']};")
-        sep.setFixedHeight(1)
-        return title, sep
+    def _wide_row(title: str, row, hint: QLabel | str | None = None) -> QWidget:
+        """Einstellung mit breitem Steuerelement: Titel oben, Feld darunter."""
+        w, lay = row_widget(QVBoxLayout)
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(6)
+        t = QLabel(title)
+        t.setObjectName("rowTitle")
+        lay.addWidget(t)
+        if isinstance(row, QWidget):
+            lay.addWidget(row)
+        else:
+            lay.addLayout(row)
+        if isinstance(hint, str):
+            hint = hint_label(hint)
+        if hint is not None:
+            lay.addWidget(hint)
+        return w
+
+    @staticmethod
+    def _switch(checked: bool, tooltip: str = "") -> Switch:
+        sw = Switch(checked)
+        if tooltip:
+            sw.setToolTip(tooltip)
+        return sw
 
     def _build_ui(
         self,
@@ -241,294 +189,80 @@ class SettingsDialog(QDialog):
         ui_font_pt: int = UI_FONT_PT_DEFAULT,
         statplot_offline: bool = False,
     ):
-        # Äußeres Layout: Scrollbereich (Inhalt) + feste Button-Leiste unten.
+        # Aufbau: Seitenleiste | Seiten (je mit Scrollbereich), darunter feste Knopfleiste.
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(scroll, 1)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        outer.addLayout(body, 1)
 
-        content = QWidget()
-        scroll.setWidget(content)
-        root = QVBoxLayout(content)
-        root.setContentsMargins(20, 20, 20, 14)
-        root.setSpacing(10)
+        self._nav = QListWidget()
+        self._nav.setObjectName("navList")
+        self._nav.setFixedWidth(210)
+        self._nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body.addWidget(self._nav)
 
-        # ── Abschnitt: Editor ────────────────────────────────────────────
-        title, sep = self._section("EDITOR")
-        root.addWidget(title)
-        root.addWidget(sep)
+        self._pages = QStackedWidget()
+        body.addWidget(self._pages, 1)
+        self._page_layouts: list[QVBoxLayout] = []
+        self._nav.currentRowChanged.connect(self._pages.setCurrentIndex)
 
-        form_ed = QFormLayout()
-        form_ed.setSpacing(8)
-        form_ed.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        # ── Seite: Editor ────────────────────────────────────────────────
+        page = self._add_page("✏️", "Editor", "Wie der Code im Editor aussieht und sich verhält.")
 
-        self._spin = QSpinBox()
-        self._spin.setRange(8, 32)
-        self._spin.setValue(font_size)
-        self._spin.setSuffix(" pt")
-        self._spin.setFixedWidth(90)
-        form_ed.addRow("Schriftgröße (Editor und Konsole):", self._spin)
-
-        self._chk_lineno = QCheckBox("  Zeilennummern anzeigen")
-        self._chk_lineno.setChecked(line_numbers)
-        form_ed.addRow("", self._chk_lineno)
-
-        self._chk_wrap = QCheckBox("  Zeilenumbruch")
-        self._chk_wrap.setChecked(word_wrap)
-        form_ed.addRow("", self._chk_wrap)
-
-        self._chk_hl = QCheckBox("  Aktuelle Zeile hervorheben")
-        self._chk_hl.setChecked(highlight_line)
-        form_ed.addRow("", self._chk_hl)
-
-        self._chk_live = QCheckBox("  Syntaxfehler schon beim Tippen markieren")
-        self._chk_live.setToolTip(
+        card = Card("Anzeige")
+        self._chk_lineno = self._switch(line_numbers)
+        card.add(SettingRow("Zeilennummern anzeigen", self._chk_lineno))
+        card.add_separator()
+        self._chk_wrap = self._switch(word_wrap)
+        card.add(SettingRow("Zeilenumbruch", self._chk_wrap,
+                            "Lange Zeilen werden umgebrochen statt seitlich zu scrollen."))
+        card.add_separator()
+        self._chk_hl = self._switch(highlight_line)
+        card.add(SettingRow("Aktuelle Zeile hervorheben", self._chk_hl))
+        card.add_separator()
+        self._chk_live = self._switch(
+            self._initial.live_check,
             "Unterstreicht z. B. fehlende Doppelpunkte, offene Klammern oder falsche\n"
             "Einrückung rot, bevor das Programm gestartet wird. Die Erklärung steht\n"
             "unten in der Statusleiste und erscheint, wenn man mit der Maus auf die Zeile zeigt.")
-        self._chk_live.setChecked(self._initial.live_check)
-        form_ed.addRow("", self._chk_live)
+        card.add(SettingRow("Syntaxfehler schon beim Tippen markieren", self._chk_live,
+                            "Fehlende Doppelpunkte, offene Klammern usw. werden sofort rot "
+                            "unterstrichen."))
+        page.addWidget(card)
 
-        root.addLayout(form_ed)
-        root.addSpacing(6)
-
-        # ── Abschnitt: Funktionen ────────────────────────────────────────
-        title_f, sep_f = self._section("FUNKTIONEN")
-        root.addWidget(title_f)
-        root.addWidget(sep_f)
-
-        form_func = QFormLayout()
-        form_func.setSpacing(8)
-        form_func.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
-        self._chk_blocks = QCheckBox("  Block-Editor aktivieren")
-        self._chk_blocks.setChecked(blocks_enabled)
-        self._chk_blocks.setToolTip(
-            "Blendet das Menü „Blöcke“ und „Als Blöcke öffnen“ ein. "
-            "Blockbasiertes Programmieren mit Umwandlung in Python/MicroPython.")
-        form_func.addRow("", self._chk_blocks)
-
-        hint_blocks = QLabel(
-            "Standardmäßig aktiviert. Haken entfernen, um Menü und Button "
-            "auszublenden.")
-        hint_blocks.setWordWrap(True)
-        hint_blocks.setStyleSheet(f"color:{THEME['text_dim']}; font-size:10px;")
-        form_func.addRow("", hint_blocks)
-
-        self._chk_statplot_offline = QCheckBox("  Datenauswertung immer offline (mitgelieferte Kopie)")
-        self._chk_statplot_offline.setChecked(statplot_offline)
-        self._chk_statplot_offline.setToolTip(
-            "Die Datenauswertung (StatPlot) lädt dann nie statplot.mint-checker.de, "
-            "sondern nur die in Koalino enthaltene Kopie. Kein Kontakt zum Server, "
-            "dafür kommen Verbesserungen erst mit dem nächsten Koalino-Update.")
-        form_func.addRow("", self._chk_statplot_offline)
-        hint_sp = QLabel(
-            "Standard: online zuerst, ohne Netz automatisch die Kopie. "
-            "Wirkt beim nächsten Öffnen der Datenauswertung.")
-        hint_sp.setWordWrap(True)
-        hint_sp.setStyleSheet(f"color:{THEME['text_dim']}; font-size:10px;")
-        form_func.addRow("", hint_sp)
-
-        root.addLayout(form_func)
-        root.addSpacing(6)
-
-        # ── Abschnitt: Seitenleiste ──────────────────────────────────────
-        title_ab, sep_ab = self._section("SEITENLEISTE")
-        root.addWidget(title_ab)
-        root.addWidget(sep_ab)
-
-        hint_ab = QLabel("Welche Schnellstart-Knöpfe sollen links in der Seitenleiste erscheinen? "
-                         "Hilfe und Einstellungen sind immer da.")
-        hint_ab.setWordWrap(True)
-        hint_ab.setStyleSheet(f"color:{THEME['text_dim']}; font-size:10px;")
-        root.addWidget(hint_ab)
-        grid_ab = QGridLayout()
-        grid_ab.setSpacing(6)
-        self._chk_activity: dict[str, QCheckBox] = {}
-        for i, (key, label) in enumerate(ACTIVITY_ITEMS):
-            chk = QCheckBox("  " + label)
-            chk.setChecked(key not in self._hidden_activity_init)
-            self._chk_activity[key] = chk
-            grid_ab.addWidget(chk, i // 2, i % 2)
-        root.addLayout(grid_ab)
-        root.addSpacing(6)
-
-        # ── Abschnitt: Debugging ─────────────────────────────────────────
-        title_dbg, sep_dbg = self._section("DEBUGGING")
-        root.addWidget(title_dbg)
-        root.addWidget(sep_dbg)
-
-        form_dbg = QFormLayout()
-        form_dbg.setSpacing(8)
-        form_dbg.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        dbg_level, dbg_stepped, dbg_change = self._debug_init
-
-        self._combo_dbg_level = ThemedComboBox()
-        self._combo_dbg_level.setFixedWidth(220)
-        self._combo_dbg_level.addItem("Klasse 8/9 (ohne main())", "kl89")
-        self._combo_dbg_level.addItem("Klasse 10/KS (mit main(), IBD)", "kl10")
-        self._combo_dbg_level.setCurrentIndex(max(0, self._combo_dbg_level.findData(dbg_level)))
-        self._combo_dbg_level.setToolTip(
-            "Wie der Code-Generator Programme aufbaut. Die Fehlersuche (Konsole, "
-            "Fehlerprotokoll, Hilfe) folgt immer dem Cheatsheet Klasse 8/9.")
-        form_dbg.addRow("Code-Generator (Stufe):", self._combo_dbg_level)
-
-        self._chk_dbg_stepped = QCheckBox("  Fehlerhilfe in Stufen (Fall → Wo suche ich? → Verdächtige)")
-        self._chk_dbg_stepped.setChecked(dbg_stepped)
-        form_dbg.addRow("", self._chk_dbg_stepped)
-
-        self._chk_dbg_change = QCheckBox("  Beim Start zeigen, wie viele Stellen seit dem letzten Lauf geändert wurden")
-        self._chk_dbg_change.setChecked(dbg_change)
-        form_dbg.addRow("", self._chk_dbg_change)
-
-        root.addLayout(form_dbg)
-        root.addSpacing(6)
-
-        # ── Abschnitt: Ausführen ─────────────────────────────────────────
-        title2, sep2 = self._section("AUSFÜHREN")
-        root.addWidget(title2)
-        root.addWidget(sep2)
-
-        form_run = QFormLayout()
-        form_run.setSpacing(8)
-        form_run.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
+        card = Card("Speichern")
         self._combo_as = ThemedComboBox()
-        self._combo_as.setFixedWidth(120)
+        self._combo_as.setFixedWidth(130)
         self._combo_as.setMaxVisibleItems(6)
         for label, secs in _AUTOSAVE_OPTIONS:
             self._combo_as.addItem(label, secs)
         idx = next((i for i, (_, s) in enumerate(_AUTOSAVE_OPTIONS) if s == autosave_secs), 0)
         self._combo_as.setCurrentIndex(idx)
-        form_run.addRow("Auto-Speichern:", self._combo_as)
+        card.add(SettingRow("Auto-Speichern", self._combo_as,
+                            "Speichert geänderte Dateien automatisch im gewählten Abstand."))
+        page.addWidget(card)
+        page.addStretch(1)
 
-        root.addLayout(form_run)
-        root.addSpacing(6)
+        # ── Seite: Design ────────────────────────────────────────────────
+        page = self._add_page("🎨", "Design", "Farben und Schriften der Oberfläche.")
 
-        # ── Abschnitt: Serial Plotter ────────────────────────────────────
-        title_pl, sep_pl = self._section("SERIAL PLOTTER")
-        root.addWidget(title_pl)
-        root.addWidget(sep_pl)
-
-        form_pl = QFormLayout()
-        form_pl.setSpacing(8)
-        form_pl.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
-        # Hochachse (Y): automatisch oder feste Grenzen
-        self._combo_plot_y = ThemedComboBox()
-        self._combo_plot_y.setFixedWidth(190)
-        self._combo_plot_y.addItem("Automatisch (gleitend)", "auto")
-        self._combo_plot_y.addItem("Feste Grenzen (Min/Max)", "fixed")
-        self._combo_plot_y.setCurrentIndex(max(0, self._combo_plot_y.findData(plot_y_mode)))
-        form_pl.addRow("Hochachse (Y):", self._combo_plot_y)
-
-        y_row = QHBoxLayout()
-        self._spin_plot_ymin = QDoubleSpinBox()
-        self._spin_plot_ymin.setRange(-1_000_000_000, 1_000_000_000)
-        self._spin_plot_ymin.setDecimals(2)
-        self._spin_plot_ymin.setFixedWidth(110)
-        self._spin_plot_ymin.setValue(plot_y_min)
-        self._spin_plot_ymax = QDoubleSpinBox()
-        self._spin_plot_ymax.setRange(-1_000_000_000, 1_000_000_000)
-        self._spin_plot_ymax.setDecimals(2)
-        self._spin_plot_ymax.setFixedWidth(110)
-        self._spin_plot_ymax.setValue(plot_y_max)
-        y_row.addWidget(self._spin_plot_ymin)
-        y_row.addWidget(QLabel("bis"))
-        y_row.addWidget(self._spin_plot_ymax)
-        y_row.addStretch()
-        form_pl.addRow("Y Min / Max:", y_row)
-
-        # Rechtsachse (X): gleitend, fester Indexbereich (Sweep) oder X-Y (Kennlinie)
-        self._combo_plot_x = ThemedComboBox()
-        self._combo_plot_x.setFixedWidth(190)
-        self._combo_plot_x.addItem("Gleitend (letzte Werte)", "sliding")
-        self._combo_plot_x.addItem("Fester Bereich (Sweep)", "sweep")
-        self._combo_plot_x.addItem("X-Y (Kennlinie)", "xy")
-        self._combo_plot_x.setCurrentIndex(max(0, self._combo_plot_x.findData(plot_x_mode)))
-        form_pl.addRow("Rechtsachse (X):", self._combo_plot_x)
-
-        x_row = QHBoxLayout()
-        self._spin_plot_xmin = QSpinBox()
-        self._spin_plot_xmin.setRange(0, 100_000_000)
-        self._spin_plot_xmin.setFixedWidth(110)
-        self._spin_plot_xmin.setValue(plot_x_min)
-        self._spin_plot_xmax = QSpinBox()
-        self._spin_plot_xmax.setRange(0, 100_000_000)
-        self._spin_plot_xmax.setFixedWidth(110)
-        self._spin_plot_xmax.setValue(plot_x_max)
-        x_row.addWidget(self._spin_plot_xmin)
-        x_row.addWidget(QLabel("bis"))
-        x_row.addWidget(self._spin_plot_xmax)
-        x_row.addStretch()
-        form_pl.addRow("X Min / Max:", x_row)
-
-        self._combo_plot_style = ThemedComboBox()
-        self._combo_plot_style.setFixedWidth(190)
-        self._combo_plot_style.addItem("Linie (Punkte verbunden)", "line")
-        self._combo_plot_style.addItem("Streuplot (nur Punkte)", "scatter")
-        self._combo_plot_style.setCurrentIndex(max(0, self._combo_plot_style.findData(plot_style)))
-        form_pl.addRow("Darstellung:", self._combo_plot_style)
-
-        hint_pl = QLabel(
-            "Standardwerte – im Plotter selbst jederzeit live umstellbar."
-        )
-        hint_pl.setStyleSheet(f"color:{THEME['text_dim']}; font-size:11px; padding:2px 0;")
-        hint_pl.setWordWrap(True)
-        form_pl.addRow("", hint_pl)
-
-        root.addLayout(form_pl)
-        root.addSpacing(6)
-
-        self._combo_plot_y.currentIndexChanged.connect(self._on_plot_axis_changed)
-        self._combo_plot_x.currentIndexChanged.connect(self._on_plot_axis_changed)
-        self._on_plot_axis_changed()
-
-        # ── Abschnitt: Shell ─────────────────────────────────────────────
-        title3, sep3 = self._section("AUSGABE")
-        root.addWidget(title3)
-        root.addWidget(sep3)
-
-        form_sh = QFormLayout()
-        form_sh.setSpacing(8)
-        form_sh.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
-        self._spin_sb = QSpinBox()
-        self._spin_sb.setRange(500, 50000)
-        self._spin_sb.setSingleStep(1000)
-        self._spin_sb.setValue(scrollback)
-        self._spin_sb.setSuffix(" Zeilen")
-        self._spin_sb.setFixedWidth(130)
-        form_sh.addRow("Scrollback-Puffer:", self._spin_sb)
-
-        root.addLayout(form_sh)
-        root.addSpacing(6)
-
-        # ── Abschnitt: Design ────────────────────────────────────────────
-        title_d, sep_d = self._section("DESIGN")
-        root.addWidget(title_d)
-        root.addWidget(sep_d)
-
-        form_design = QFormLayout()
-        form_design.setSpacing(8)
-        form_design.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
+        card = Card("Farben")
         self._combo_theme = ThemedComboBox()
+        self._combo_theme.setMinimumWidth(230)
         self._combo_theme.setMaxVisibleItems(8)
         self._combo_theme.addItem("Modern Hell", "modern_light")
         self._combo_theme.addItem("Modern Dunkel", "modern_dark")
         self._combo_theme.addItem("Klassisch Hell", "classic_light")
         self._combo_theme.addItem("Schwarz-Weiß (hoher Kontrast)", "contrast")
-        tidx = max(0, self._combo_theme.findData(theme))
-        self._combo_theme.setCurrentIndex(tidx)
-        form_design.addRow("Design:", self._combo_theme)
-
+        self._combo_theme.setCurrentIndex(max(0, self._combo_theme.findData(theme)))
+        card.add(SettingRow("Design", self._combo_theme))
+        card.add_separator()
         self._combo_scheme = ThemedComboBox()
+        self._combo_scheme.setMinimumWidth(230)
         self._combo_scheme.setMaxVisibleItems(8)
         for key, label in CODE_SCHEME_LABELS.items():
             self._combo_scheme.addItem(label, key)
@@ -536,40 +270,104 @@ class SettingsDialog(QDialog):
             max(0, self._combo_scheme.findData(self._code_scheme_init)))
         self._combo_scheme.setToolTip(
             "Farben des Code-Editors, unabhängig vom Design der Oberfläche.")
-        form_design.addRow("Code-Farben:", self._combo_scheme)
+        card.add(SettingRow("Code-Farben", self._combo_scheme,
+                            "Unabhängig vom Design der Oberfläche."))
+        page.addWidget(card)
 
+        card = Card("Schrift")
         self._combo_font = ThemedComboBox()
+        self._combo_font.setMinimumWidth(230)
         for key, (label, _family) in MONO_FONTS.items():
             self._combo_font.addItem(label, key)
         self._combo_font.setCurrentIndex(max(0, self._combo_font.findData(self._editor_font_init)))
         self._combo_font.setToolTip("Schriftart für Editor und Konsole. Fehlt eine Schrift auf dem "
                                     "Rechner, nimmt Qt automatisch die nächste.")
-        form_design.addRow("Schriftart (Editor/Konsole):", self._combo_font)
-
+        card.add(SettingRow("Schriftart (Editor und Konsole)", self._combo_font))
+        card.add_separator()
+        self._spin = QSpinBox()
+        self._spin.setRange(8, 32)
+        self._spin.setValue(font_size)
+        self._spin.setSuffix(" pt")
+        self._spin.setFixedWidth(96)
+        card.add(SettingRow("Schriftgröße (Editor und Konsole)", self._spin))
+        card.add_separator()
         self._spin_ui_font = QSpinBox()
         self._spin_ui_font.setRange(*UI_FONT_PT_RANGE)
         self._spin_ui_font.setValue(ui_font_pt)
         self._spin_ui_font.setSuffix(" pt")
-        self._spin_ui_font.setFixedWidth(90)
-        form_design.addRow("Schriftgröße (Oberfläche):", self._spin_ui_font)
-        hint_ui_font = QLabel("Gilt für Menüs, Leisten und Panels (nicht für Editor/Konsole). "
-                              "Wirkt nach einem Neustart.")
-        hint_ui_font.setStyleSheet(f"color:{THEME['text_dim']}; font-size:10px;")
-        hint_ui_font.setWordWrap(True)
-        form_design.addRow("", hint_ui_font)
+        self._spin_ui_font.setFixedWidth(96)
+        card.add(SettingRow("Schriftgröße (Oberfläche)", self._spin_ui_font,
+                            "Menüs, Leisten und Panels. Wirkt nach einem Neustart."))
+        page.addWidget(card)
+        page.addStretch(1)
 
-        root.addLayout(form_design)
-        root.addSpacing(6)
+        # ── Seite: Funktionen ────────────────────────────────────────────
+        page = self._add_page("🧩", "Funktionen", "Zusatzfunktionen ein- und ausblenden.")
 
-        # ── Abschnitt: Python (lokal) ────────────────────────────────────
-        title4, sep4 = self._section("PYTHON (LOKAL)")
-        root.addWidget(title4)
-        root.addWidget(sep4)
+        card = Card()
+        self._chk_blocks = self._switch(
+            blocks_enabled,
+            "Blendet das Menü „Blöcke“ und „Als Blöcke öffnen“ ein. "
+            "Blockbasiertes Programmieren mit Umwandlung in Python/MicroPython.")
+        card.add(SettingRow("Block-Editor", self._chk_blocks,
+                            "Menü „Blöcke“ und „Als Blöcke öffnen“: Programmieren mit Blöcken."))
+        card.add_separator()
+        self._chk_statplot_offline = self._switch(
+            statplot_offline,
+            "Die Datenauswertung (StatPlot) lädt dann nie statplot.mint-checker.de, "
+            "sondern nur die in Koalino enthaltene Kopie. Kein Kontakt zum Server, "
+            "dafür kommen Verbesserungen erst mit dem nächsten Koalino-Update.")
+        card.add(SettingRow("Datenauswertung immer offline", self._chk_statplot_offline,
+                            "Standard: online zuerst, ohne Netz automatisch die mitgelieferte "
+                            "Kopie. Wirkt beim nächsten Öffnen der Datenauswertung."))
+        page.addWidget(card)
 
-        form_py = QFormLayout()
-        form_py.setSpacing(8)
-        form_py.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        card = Card("Seitenleiste")
+        card.add(hint_label("Welche Schnellstart-Knöpfe sollen links in der Seitenleiste "
+                            "erscheinen? Hilfe und Einstellungen sind immer da."))
+        grid_ab = QGridLayout()
+        grid_ab.setHorizontalSpacing(16)
+        grid_ab.setVerticalSpacing(10)
+        self._chk_activity: dict[str, QCheckBox] = {}
+        for i, (key, label) in enumerate(ACTIVITY_ITEMS):
+            chk = QCheckBox(label)
+            chk.setChecked(key not in self._hidden_activity_init)
+            self._chk_activity[key] = chk
+            grid_ab.addWidget(chk, i // 2, i % 2)
+        card.add(grid_ab)
+        page.addWidget(card)
+        page.addStretch(1)
 
+        # ── Seite: Fehlersuche ───────────────────────────────────────────
+        page = self._add_page("🐞", "Fehlersuche", "Hilfen beim Debuggen und Code-Generator.")
+        dbg_level, dbg_stepped, dbg_change = self._debug_init
+
+        card = Card()
+        self._combo_dbg_level = ThemedComboBox()
+        self._combo_dbg_level.setMinimumWidth(240)
+        self._combo_dbg_level.addItem("Klasse 8/9 (ohne main())", "kl89")
+        self._combo_dbg_level.addItem("Klasse 10/KS (mit main(), IBD)", "kl10")
+        self._combo_dbg_level.setCurrentIndex(max(0, self._combo_dbg_level.findData(dbg_level)))
+        self._combo_dbg_level.setToolTip(
+            "Wie der Code-Generator Programme aufbaut. Die Fehlersuche (Konsole, "
+            "Fehlerprotokoll, Hilfe) folgt immer dem Cheatsheet Klasse 8/9.")
+        card.add(SettingRow("Code-Generator (Stufe)", self._combo_dbg_level,
+                            "Wie der Code-Generator Programme aufbaut."))
+        card.add_separator()
+        self._chk_dbg_stepped = self._switch(dbg_stepped)
+        card.add(SettingRow("Fehlerhilfe in Stufen", self._chk_dbg_stepped,
+                            "Fall → Wo suche ich? → Verdächtige"))
+        card.add_separator()
+        self._chk_dbg_change = self._switch(dbg_change)
+        card.add(SettingRow("Änderungen seit dem letzten Lauf zeigen", self._chk_dbg_change,
+                            "Beim Start erscheint, wie viele Stellen geändert wurden."))
+        page.addWidget(card)
+        page.addStretch(1)
+
+        # ── Seite: Python ────────────────────────────────────────────────
+        page = self._add_page("🐍", "Python", "Mit welchem Python Koalino deine Programme startet.")
+
+        card = Card()
         py_row = QHBoxLayout()
         py_row.setSpacing(6)
         self._combo_py = ThemedComboBox()
@@ -580,54 +378,110 @@ class SettingsDialog(QDialog):
         self._combo_py.setCurrentText(python_exec)
         self._combo_py.lineEdit().setCursorPosition(0)
         py_row.addWidget(self._combo_py, stretch=1)
-        self._btn_scan_py = QPushButton("↻")
-        self._btn_scan_py.setFixedWidth(32)
-        self._btn_scan_py.setToolTip("Erneut nach Python-Interpretern suchen")
+        self._btn_scan_py = icon_button("↻", "Erneut nach Python-Interpretern suchen")
         self._btn_scan_py.clicked.connect(self._scan_python_interpreters)
         py_row.addWidget(self._btn_scan_py)
-        btn_browse = QPushButton("…")
-        btn_browse.setObjectName("browse")
-        btn_browse.setFixedWidth(32)
+        btn_browse = icon_button("…", "Python-Programm auswählen")
         btn_browse.clicked.connect(self._browse_python)
         py_row.addWidget(btn_browse)
-        form_py.addRow("Python-Interpreter:", py_row)
-
         # Versions-Anzeige des aktuell gewählten Interpreters
-        self._lbl_py_version = QLabel("")
-        self._lbl_py_version.setStyleSheet(f"color:{THEME['text_dim']}; font-size:11px;")
-        form_py.addRow("", self._lbl_py_version)
+        self._lbl_py_version = hint_label("")
+        card.add(self._wide_row("Python-Interpreter", py_row, self._lbl_py_version))
         self._py_versions: dict[str, str] = {}   # pfad → version-label
         self._py_has_tk: dict[str, bool] = {}    # pfad → tkinter verfügbar
         self._py_scanner: _PythonScanner | None = None
         self._combo_py.currentTextChanged.connect(self._update_py_version_label)
+        page.addWidget(card)
 
-        root.addLayout(form_py)
-        root.addSpacing(6)
+        card = Card("Ausgabe")
+        self._spin_sb = QSpinBox()
+        self._spin_sb.setRange(500, 50000)
+        self._spin_sb.setSingleStep(1000)
+        self._spin_sb.setValue(scrollback)
+        self._spin_sb.setSuffix(" Zeilen")
+        self._spin_sb.setFixedWidth(140)
+        card.add(SettingRow("Scrollback-Puffer", self._spin_sb,
+                            "So viele Zeilen behält die Konsole."))
+        page.addWidget(card)
+        page.addStretch(1)
 
         # Beim Öffnen automatisch im Hintergrund nach Interpretern suchen
         self._scan_python_interpreters()
 
-        # ── Abschnitt: Dateisystem ───────────────────────────────────────
-        title_fs, sep_fs = self._section("DATEISYSTEM")
-        root.addWidget(title_fs)
-        root.addWidget(sep_fs)
+        # ── Seite: Serial Plotter ────────────────────────────────────────
+        page = self._add_page("📈", "Serial Plotter",
+                              "Standardwerte – im Plotter selbst jederzeit live umstellbar.")
 
-        form_fs = QFormLayout()
-        form_fs.setSpacing(8)
-        form_fs.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        card = Card("Hochachse (Y)")
+        self._combo_plot_y = ThemedComboBox()
+        self._combo_plot_y.setMinimumWidth(210)
+        self._combo_plot_y.addItem("Automatisch (gleitend)", "auto")
+        self._combo_plot_y.addItem("Feste Grenzen (Min/Max)", "fixed")
+        self._combo_plot_y.setCurrentIndex(max(0, self._combo_plot_y.findData(plot_y_mode)))
+        card.add(SettingRow("Bereich", self._combo_plot_y))
+        self._spin_plot_ymin = QDoubleSpinBox()
+        self._spin_plot_ymin.setRange(-1_000_000_000, 1_000_000_000)
+        self._spin_plot_ymin.setDecimals(2)
+        self._spin_plot_ymin.setFixedWidth(120)
+        self._spin_plot_ymin.setValue(plot_y_min)
+        self._spin_plot_ymax = QDoubleSpinBox()
+        self._spin_plot_ymax.setRange(-1_000_000_000, 1_000_000_000)
+        self._spin_plot_ymax.setDecimals(2)
+        self._spin_plot_ymax.setFixedWidth(120)
+        self._spin_plot_ymax.setValue(plot_y_max)
+        card.add(SettingRow("Min / Max", self._range_widget(self._spin_plot_ymin,
+                                                            self._spin_plot_ymax)))
+        page.addWidget(card)
 
+        card = Card("Rechtsachse (X)")
+        self._combo_plot_x = ThemedComboBox()
+        self._combo_plot_x.setMinimumWidth(210)
+        self._combo_plot_x.addItem("Gleitend (letzte Werte)", "sliding")
+        self._combo_plot_x.addItem("Fester Bereich (Sweep)", "sweep")
+        self._combo_plot_x.addItem("X-Y (Kennlinie)", "xy")
+        self._combo_plot_x.setCurrentIndex(max(0, self._combo_plot_x.findData(plot_x_mode)))
+        card.add(SettingRow("Bereich", self._combo_plot_x))
+        self._spin_plot_xmin = QSpinBox()
+        self._spin_plot_xmin.setRange(0, 100_000_000)
+        self._spin_plot_xmin.setFixedWidth(120)
+        self._spin_plot_xmin.setValue(plot_x_min)
+        self._spin_plot_xmax = QSpinBox()
+        self._spin_plot_xmax.setRange(0, 100_000_000)
+        self._spin_plot_xmax.setFixedWidth(120)
+        self._spin_plot_xmax.setValue(plot_x_max)
+        card.add(SettingRow("Min / Max", self._range_widget(self._spin_plot_xmin,
+                                                            self._spin_plot_xmax)))
+        page.addWidget(card)
+
+        card = Card()
+        self._combo_plot_style = ThemedComboBox()
+        self._combo_plot_style.setMinimumWidth(210)
+        self._combo_plot_style.addItem("Linie (Punkte verbunden)", "line")
+        self._combo_plot_style.addItem("Streuplot (nur Punkte)", "scatter")
+        self._combo_plot_style.setCurrentIndex(max(0, self._combo_plot_style.findData(plot_style)))
+        card.add(SettingRow("Darstellung", self._combo_plot_style))
+        page.addWidget(card)
+        page.addStretch(1)
+
+        self._combo_plot_y.currentIndexChanged.connect(self._on_plot_axis_changed)
+        self._combo_plot_x.currentIndexChanged.connect(self._on_plot_axis_changed)
+        self._on_plot_axis_changed()
+
+        # ── Seite: Dateien ───────────────────────────────────────────────
+        page = self._add_page("📁", "Dateien & Git", "Wo deine Projekte liegen.")
+
+        card = Card()
         sb_row = QHBoxLayout()
         sb_row.setSpacing(6)
         self._edit_sketchbook = QLineEdit()
         self._edit_sketchbook.setPlaceholderText("(optional)")
         self._edit_sketchbook.setText(sketchbook_dir)
-        sb_row.addWidget(self._edit_sketchbook)
-        btn_sketchbook = QPushButton("…")
-        btn_sketchbook.setObjectName("browse")
-        btn_sketchbook.setFixedWidth(32)
+        sb_row.addWidget(self._edit_sketchbook, 1)
+        btn_sketchbook = icon_button("…", "Ordner auswählen")
         btn_sketchbook.clicked.connect(self._browse_sketchbook)
         sb_row.addWidget(btn_sketchbook)
-        form_fs.addRow("Sketchbook-Ordner:", sb_row)
+        card.add(self._wide_row("Sketchbook-Ordner", sb_row))
+        card.add_separator()
 
         git_row = QHBoxLayout()
         git_row.setSpacing(6)
@@ -642,121 +496,109 @@ class SettingsDialog(QDialog):
             self._combo_git.addItem(path)
         if git_exec and self._combo_git.findText(git_exec) < 0:
             self._combo_git.addItem(git_exec)
-        git_row.addWidget(self._combo_git)
-
-        btn_git = QPushButton("…")
-        btn_git.setObjectName("browse")
-        btn_git.setFixedWidth(32)
+        git_row.addWidget(self._combo_git, 1)
+        btn_git = icon_button("…", "Git-Programm auswählen")
         btn_git.clicked.connect(self._browse_git)
         git_row.addWidget(btn_git)
-        form_fs.addRow("Git-Programm:", git_row)
+        card.add(self._wide_row("Git-Programm", git_row,
+                                "Leer lassen = automatisch „git“ aus PATH verwenden."))
+        page.addWidget(card)
+        page.addStretch(1)
 
-        hint_git = QLabel(
-            "Leer lassen = automatisch 'git' aus PATH verwenden."
-        )
-        hint_git.setWordWrap(True)
-        hint_git.setStyleSheet(f"color:{THEME['text_dim']}; font-size:10px;")
-        form_fs.addRow("", hint_git)
+        # ── Seite: Chatbot ───────────────────────────────────────────────
+        page = self._add_page("💬", "Chatbot", "Welcher Chatbot neben dem Editor erscheint.")
 
-        root.addLayout(form_fs)
-        root.addSpacing(6)
-
-        # ── Abschnitt: Chatbot ──────────────────────────────────────────
-        title5, sep5 = self._section("CHATBOT")
-        root.addWidget(title5)
-        root.addWidget(sep5)
-
-        form_ai = QFormLayout()
-        form_ai.setSpacing(8)
-        form_ai.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
+        card = Card()
         # Radiobuttons: genau ein Chatbot (oder keiner). Ein gespeicherter Wert aus
         # der Zeit des Ollama-Tutors (bis 1.14) fällt auf „kein Chatbot“ zurück.
         self._tutor_group = QButtonGroup(self)
         self._tutor_radios: dict[str, QRadioButton] = {}
-        for key, label in (("none", "Kein Chatbot"),
-                           ("aischat", "ais.chat (Schule)"),
-                           ("fobizz", "fobizz.com")):
+        options = (("none", "Kein Chatbot", ""),
+                   ("aischat", "ais.chat", "Der Chatbot der Schule"),
+                   ("fobizz", "fobizz.com", "KI-Werkzeuge von fobizz"))
+        for i, (key, label, hint) in enumerate(options):
+            if i:
+                card.add_separator()
             rb = QRadioButton(label)
             self._tutor_group.addButton(rb)
             self._tutor_radios[key] = rb
-            form_ai.addRow("Chatbot:" if key == "none" else "", rb)
+            row = QVBoxLayout()
+            row.setSpacing(1)
+            row.addWidget(rb)
+            if hint:
+                h = hint_label(hint)
+                h.setContentsMargins(26, 0, 0, 0)
+                row.addWidget(h)
+            card.add(row)
         self._tutor_radios.get(tutor_mode, self._tutor_radios["none"]).setChecked(True)
-        root.addLayout(form_ai)
-        root.addSpacing(6)
+        page.addWidget(card)
+        page.addStretch(1)
 
-        # ── Abschnitt: Lokale Daten ──────────────────────────────────────
+        # ── Seite: Lokale Daten ──────────────────────────────────────────
         # Was Koalino im Benutzerprofil ablegt, mit Größe und Löschknopf
         # (docs/datenschutz.md). Größen im Hintergrund, der Dialog wartet nicht.
-        title_ld, sep_ld = self._section("LOKALE DATEN")
-        root.addWidget(title_ld)
-        root.addWidget(sep_ld)
-        hint_ld = QLabel(
-            "Koalino speichert diese Daten nur auf diesem Rechner im Benutzerprofil. "
-            "Sie werden nie gesendet.")
-        hint_ld.setWordWrap(True)
-        hint_ld.setStyleSheet(f"color:{THEME['text_dim']}; font-size:10px;")
-        root.addWidget(hint_ld)
-        grid_ld = QGridLayout()
-        grid_ld.setHorizontalSpacing(10)
-        grid_ld.setVerticalSpacing(6)
+        page = self._add_page("🔒", "Lokale Daten",
+                              "Koalino speichert diese Daten nur auf diesem Rechner im "
+                              "Benutzerprofil. Sie werden nie gesendet.")
+        card = Card()
         self._local_size_labels: dict[str, QLabel] = {}
         for row, store in enumerate(local_data.STORES):
-            name = QLabel(store.label)
-            name.setToolTip(store.hint)
+            if row:
+                card.add_separator()
             size = QLabel("…")
-            size.setStyleSheet(f"color:{THEME['text_dim']};")
+            size.setObjectName("hint")
             size.setMinimumWidth(70)
             size.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            btn = QPushButton("Löschen …")
-            btn.setObjectName("browse")
+            btn = danger(QPushButton("Löschen …"))
+            btn.setAutoDefault(False)
             btn.setToolTip(store.hint)
             btn.clicked.connect(lambda _=False, s=store: self._clear_local_store(s))
-            grid_ld.addWidget(name, row, 0)
-            grid_ld.addWidget(size, row, 1)
-            grid_ld.addWidget(btn, row, 2)
+            ctl, ctl_lay = row_widget()
+            ctl_lay.setSpacing(12)
+            ctl_lay.addWidget(size)
+            ctl_lay.addWidget(btn)
+            r = SettingRow(store.label, ctl, store.hint)
+            card.add(r)
             self._local_size_labels[store.key] = size
-        grid_ld.setColumnStretch(0, 1)
-        root.addLayout(grid_ld)
+        page.addWidget(card)
+        page.addStretch(1)
         self._size_scanner = _LocalSizeScanner()
         self._size_scanner.sizes.connect(self._on_local_sizes)
         self._size_scanner.start()
 
-        root.addStretch()
+        # ── Knöpfe (fest unten, immer sichtbar) ──────────────────────────
+        bar = ButtonBar()
+        bar.add_button("Abbrechen", self.reject)
+        bar.add_button("Übernehmen", self.accept, is_primary=True)
+        outer.addWidget(bar)
 
-        # ── Buttons (fest unten, immer sichtbar – außerhalb des Scrollbereichs) ──
-        btn_bar = QFrame()
-        btn_bar.setObjectName("btnBar")
-        btn_bar.setStyleSheet(f"QFrame#btnBar {{ background:{THEME['bg_panel']}; border-top:1px solid {THEME['border']}; }}")
-        btn_row = QHBoxLayout(btn_bar)
-        btn_row.setContentsMargins(20, 10, 20, 12)
-        btn_row.addStretch()
+        self._nav.setCurrentRow(min(SettingsDialog._last_page, self._nav.count() - 1))
 
-        btn_cancel = QPushButton("Abbrechen")
-        btn_cancel.setObjectName("cancel")
-        btn_cancel.clicked.connect(self.reject)
-        btn_row.addWidget(btn_cancel)
-
-        btn_ok = QPushButton("Übernehmen")
-        btn_ok.setObjectName("ok")
-        btn_ok.setDefault(True)
-        btn_ok.clicked.connect(self.accept)
-        btn_row.addWidget(btn_ok)
-
-        outer.addWidget(btn_bar)
-
-        # Maximalhöhe an den Bildschirm koppeln, damit nie etwas abgeschnitten wird.
+        # Größe an den Bildschirm koppeln, damit nie etwas abgeschnitten wird.
+        self.setMinimumSize(760, 480)
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             avail_h = screen.availableGeometry().height()
             self.setMaximumHeight(int(avail_h * 0.92))
-            self.resize(660, min(660, int(avail_h * 0.85)))
+            self.resize(880, min(640, int(avail_h * 0.85)))
+
+    @staticmethod
+    def _range_widget(lo: QWidget, hi: QWidget) -> QWidget:
+        w, lay = row_widget()
+        lay.setSpacing(8)
+        lay.addWidget(lo)
+        bis = QLabel("bis")
+        bis.setObjectName("hint")
+        lay.addWidget(bis)
+        lay.addWidget(hi)
+        return w
 
     def done(self, result: int):
         if self._py_scanner and self._py_scanner.isRunning():
             self._py_scanner.wait(1500)
         if self._size_scanner.isRunning():
             self._size_scanner.wait(1500)
+        SettingsDialog._last_page = max(0, self._nav.currentRow())
         super().done(result)
 
     # ── Lokale Daten ─────────────────────────────────────────────────────────

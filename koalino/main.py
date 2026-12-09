@@ -217,6 +217,14 @@ def _suppress_child_consoles():
     subprocess.Popen.__init__ = _patched_init
 
 
+def _install_qt_translation(app) -> None:
+    """Deutsche Texte für Qt-Standardknöpfe (OK/Abbrechen, Ja/Nein, Schließen …)."""
+    from PyQt6.QtCore import QLibraryInfo, QTranslator
+    tr = QTranslator(app)
+    if tr.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(tr)
+
+
 def main():
     previous_crashed = crash_log.start()   # zuerst: hält auch frühe Abstürze fest
     _install_truststore()
@@ -229,6 +237,7 @@ def main():
     )
 
     app = QApplication(sys.argv)
+    _install_qt_translation(app)
     _install_exception_hook()
     from .config import migrate_legacy_data, SETTINGS_ORG, SETTINGS_APP
     app.setApplicationName(SETTINGS_APP)
