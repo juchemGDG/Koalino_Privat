@@ -349,6 +349,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._m_python = mb.addMenu("Python")
         self._add_action(self._m_python, "📦  Pakete installieren (pip) …", self._open_pip_manager)
         self._add_action(self._m_python, "🧊  kubix-Aufgaben …", self._open_kubix_aufgaben)
+        self._add_action(self._m_python, "🧱  kubix-Aufgabe erstellen …", self._open_kubix_builder)
         self._m_upy = mb.addMenu("MicroPython")
         self._m_upy.setEnabled(False)
 
@@ -2683,11 +2684,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if antwort == QMessageBox.StandardButton.Yes:
-                from .micropython_dialogs import PipManagerDialog
-                dlg = PipManagerDialog(self, python_exec=python)
-                dlg.show()
-                dlg._run_pip([ka.PIP_QUELLE], "install")
-                dlg.exec()
+                self._kubix_installieren(python)
             return
         if not ok:
             QMessageBox.warning(self, "kubix", str(daten))
@@ -2711,6 +2708,37 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         # Vorschau erst nach dem Schließen des Dialogs und dem Aufbau des Tabs zeigen:
         # eine WebEngine-Ansicht mitten im Umbau anzuzeigen, bricht auf macOS (Chromium) ab.
         QTimer.singleShot(400, lambda md=res["md"]: self._kubix_arbeitsblatt_zeigen(md))
+
+    def _kubix_installieren(self, python: str, upgrade: bool = False):
+        """kubix von GitHub installieren (bzw. mit ``upgrade`` auf den neuesten Stand bringen)."""
+        from . import kubix_aufgaben as ka
+        from .micropython_dialogs import PipManagerDialog
+        dlg = PipManagerDialog(self, python_exec=python)
+        dlg.show()
+        dlg._run_pip([ka.PIP_QUELLE], "install", upgrade=upgrade)
+        dlg.exec()
+
+    def _open_kubix_builder(self):
+        """Aufgaben-Builder: Welt bauen, Ziel festlegen, als .kubix.json speichern."""
+        from . import kubix_aufgaben as ka
+        from .kubix_builder import KubixBuilderDialog
+        alt = getattr(self, "_kubix_builder", None)
+        if alt is not None and alt.isVisible():
+            alt.raise_()
+            alt.activateWindow()
+            return
+        python = self._get_python_executable()
+        dlg = KubixBuilderDialog(
+            python, os.path.join(self._cfg.sketchbook, ka.ORDNERNAME),
+            installiere=lambda upgrade=True: self._kubix_installieren(python, upgrade), parent=self)
+        dlg.exportiert.connect(self._kubix_builder_exportiert)
+        self._kubix_builder = dlg
+        dlg.show()
+
+    def _kubix_builder_exportiert(self, py: str, md: str):
+        self._open_file_path(py)
+        # wie bei den kubix-Aufgaben: Vorschau erst nach dem Aufbau des Tabs (WebEngine/macOS)
+        QTimer.singleShot(400, lambda md=md: self._kubix_arbeitsblatt_zeigen(md))
 
     def _kubix_arbeitsblatt_zeigen(self, md: str):
         from . import crash_log
