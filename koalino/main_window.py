@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QSettings, QSize
 from PyQt6.QtGui import (
-    QAction, QIcon, QKeySequence, QColor, QPalette, QShortcut,
+    QAction, QIcon, QKeySequence, QColor, QShortcut,
 )
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -46,7 +46,7 @@ from .editor_widget import CodeEditor
 from .file_panel import FilePanel, DeviceFilePanel, DeviceListWorker
 from .console_panel import ConsolePanel, ProcessRunner, MicroPythonRunner
 from .icons import make_icon
-from .qt_utils import retain_thread, find_logo
+from .qt_utils import CloseButtonTabBar, retain_thread, find_logo
 from . import ble_board, offline_cache
 from .block_panel import BlockEditorWindow
 from .parsons_panel import ParsonsWindow
@@ -59,7 +59,7 @@ from .settings_dialog import SettingsDialog
 from .app_settings import AppSettings, normalize_sketchbook_dir
 from .toolbar_widgets import ModeSwitch, PortPicker
 from .git_integration import GitIntegrationMixin
-from .styles import _light_dialog_controls_qss, build_global_style
+from .styles import build_global_style
 
 
 
@@ -686,6 +686,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
 
         # Editor-Tabs
         self._tab_widget = QTabWidget()
+        self._tab_widget.setTabBar(CloseButtonTabBar())
         self._tab_widget.setTabsClosable(True)
         self._tab_widget.tabCloseRequested.connect(self._close_tab)
         self._tab_widget.currentChanged.connect(self._on_tab_changed)
@@ -2746,26 +2747,12 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._open_worksheet_preview(md)
         crash_log.note("kubix: Arbeitsblatt-Vorschau offen")
 
-    def _is_light_system_palette(self) -> bool:
-        palette = QApplication.instance().palette() if QApplication.instance() else self.palette()
-        return palette.color(QPalette.ColorRole.Window).lightness() >= 128
-
-    def _style_input_dialog_for_light_mode(self, dlg: QInputDialog):
-        if not self._is_light_system_palette():
-            return
-        dlg.setStyleSheet(
-            "QInputDialog QLabel { color: #111827; }\n"
-            "QInputDialog QLineEdit::placeholder { color: #6b7280; }\n"
-            + _light_dialog_controls_qss("QInputDialog")
-        )
-
     def _ask_text_input(self, title: str, label: str, default_text: str = "") -> tuple[str, bool]:
         dlg = QInputDialog(self)
         dlg.setInputMode(QInputDialog.InputMode.TextInput)
         dlg.setWindowTitle(title)
         dlg.setLabelText(label)
         dlg.setTextValue(default_text)
-        self._style_input_dialog_for_light_mode(dlg)
         ok = dlg.exec() == QDialog.DialogCode.Accepted
         return dlg.textValue(), ok
 
@@ -2787,7 +2774,6 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         dlg.setComboBoxEditable(editable)
         if 0 <= current_index < len(items):
             dlg.setTextValue(items[current_index])
-        self._style_input_dialog_for_light_mode(dlg)
         ok = dlg.exec() == QDialog.DialogCode.Accepted
         return dlg.textValue(), ok
 

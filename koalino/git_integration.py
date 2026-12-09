@@ -13,9 +13,9 @@ from pathlib import Path
 from urllib.parse import urlparse, urlunparse, quote as urlquote
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtGui import QFont, QPalette
+from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMessageBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMessageBox,
     QDialog, QPushButton, QTextEdit, QLineEdit, QFormLayout, QGroupBox,
     QListWidget, QListWidgetItem,
 )
@@ -23,7 +23,6 @@ from PyQt6.QtWidgets import (
 from .config import _SKETCHBOOK_MAX_DEPTH, _skip_sketchbook_dir
 from .console_panel import ProcessRunner
 from .net_hints import git_network_hint
-from .styles import _light_dialog_controls_qss
 
 
 def _git_network_env() -> dict | None:
@@ -81,7 +80,6 @@ class GitCloneDialog(QDialog):
         self.setMinimumWidth(520)
         self._target_manually_edited = False
         self._build_ui()
-        self._apply_light_style_if_needed()
         self._update_auth_section("")
 
     def _build_ui(self):
@@ -90,6 +88,7 @@ class GitCloneDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
 
         form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setSpacing(8)
 
         self._url_edit = QLineEdit()
@@ -111,6 +110,7 @@ class GitCloneDialog(QDialog):
         auth_outer.setContentsMargins(8, 8, 8, 8)
 
         auth_form = QFormLayout()
+        auth_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         auth_form.setSpacing(8)
 
         self._username_edit = QLineEdit()
@@ -172,38 +172,6 @@ class GitCloneDialog(QDialog):
         btn_layout.addWidget(cancel_btn)
         btn_layout.addWidget(clone_btn)
         layout.addLayout(btn_layout)
-
-    def _apply_light_style_if_needed(self):
-        app = QApplication.instance()
-        if app is None:
-            return
-        if app.palette().color(QPalette.ColorRole.Window).lightness() < 128:
-            return
-        self.setStyleSheet(_light_dialog_controls_qss() + """
-            QDialog, QWidget { background: #f8fafc; color: #111827; }
-            QGroupBox {
-                background: #f1f5f9;
-                border: 1px solid #cbd5e1;
-                border-radius: 8px;
-                padding-top: 8px;
-                margin-top: 8px;
-                font-weight: 600;
-                color: #374151;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 6px;
-            }
-            QLabel { color: #374151; }
-            QLabel#hintLabel { color: #6b7280; font-size: 11px; }
-            QPushButton:default {
-                background: #3b82f6;
-                color: white;
-                border-color: #2563eb;
-            }
-            QPushButton:default:hover { background: #2563eb; }
-        """)
 
     @staticmethod
     def _clean_url(text: str) -> str:

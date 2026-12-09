@@ -65,13 +65,6 @@ class PredictionDialog(QDialog):
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
 
-        t = THEME
-        self.setStyleSheet(f"background:{t['bg_dark']}; color:{t['text']};")
-        self._edit.setStyleSheet(
-            f"background:{t['bg_editor']}; color:{t['text']};"
-            f" border:1px solid {t['border']}; border-radius:8px;"
-        )
-        info.setStyleSheet(f"color:{t['text']};")
         self._edit.setFocus()
 
     def prediction(self) -> str:
@@ -107,22 +100,16 @@ class ResultDialog(QDialog):
         btns.rejected.connect(self.accept)
         lay.addWidget(btns)
 
-        self.setStyleSheet(f"background:{THEME['bg_dark']}; color:{THEME['text']};")
-
     def _column(self, title: str, text: str) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         lbl = QLabel(title)
-        lbl.setStyleSheet(f"color:{THEME['text']}; font-weight:bold;")
+        lbl.setStyleSheet("font-weight:bold;")
         v.addWidget(lbl)
         box = QPlainTextEdit()
         box.setReadOnly(True)
         box.setFont(QFont(_MONO, 11))
         box.setPlainText(text)
-        box.setStyleSheet(
-            f"background:{THEME['bg_editor']}; color:{THEME['text']};"
-            f" border:1px solid {THEME['border']}; border-radius:8px;"
-        )
         v.addWidget(box, 1)
         return w

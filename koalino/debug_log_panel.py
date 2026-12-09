@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import debug_guide as guide
+from .dialog_ui import danger, icon_button, primary
 from .qt_utils import ThemedComboBox
 from .config import THEME
 from .debug_guide import LEVEL_KL10, LEVEL_KL89
@@ -159,8 +160,8 @@ class _StepCard(QFrame):
         bodyw = QWidget()
         bodyw.setObjectName("stepBody")
         self.body = QVBoxLayout(bodyw)
-        self.body.setContentsMargins(10, 8, 10, 8)
-        self.body.setSpacing(5)
+        self.body.setContentsMargins(14, 10, 14, 12)
+        self.body.setSpacing(7)
         outer.addWidget(bodyw, 1)
         self.apply_theme()
 
@@ -205,11 +206,11 @@ class _StepCard(QFrame):
     def apply_theme(self):
         c = self._step.color
         self.setStyleSheet(
-            f"QFrame#stepCard {{ border:1px solid {c}; border-radius:8px; "
+            f"QFrame#stepCard {{ border:1px solid {THEME['border']}; border-radius:12px; "
             f"background:{THEME['bg_panel']}; }}")
         self._badge.setStyleSheet(
             f"background:{c}; color:#ffffff; border:none; "
-            f"border-top-left-radius:7px; border-bottom-left-radius:7px; padding:8px 4px 8px 8px;")
+            f"border-top-left-radius:11px; border-bottom-left-radius:11px; padding:10px 6px 10px 12px;")
         for lbl, lead, detail in self._leads:
             self._render_lead(lbl, lead, detail)
 
@@ -235,6 +236,7 @@ class DebugLogPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setProperty("modernUi", True)      # Knöpfe/Felder/Liste im Dialog-Design
         self._program: str | None = None
         self._runden: list[Runde] = []
         self._level = LEVEL_KL10
@@ -255,10 +257,11 @@ class DebugLogPanel(QWidget):
         lay.setSpacing(0)
 
         header = QWidget()
-        header.setFixedHeight(36)
+        header.setFixedHeight(44)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(10, 0, 4, 0)
+        hl.setContentsMargins(12, 0, 8, 0)
         self._title = QLabel("📝  Fehlerprotokoll")
+        self._title.setStyleSheet("font-size: 14px; font-weight: 700;")
         hl.addWidget(self._title, 1)
         self._form_combo = ThemedComboBox()
         for lv in guide.LEVELS:
@@ -267,9 +270,7 @@ class DebugLogPanel(QWidget):
             lambda _i: self.set_level(self._form_combo.currentData()))
         hl.addWidget(self._form_combo)
         self._form_combo.setVisible(False)    # Protokoll immer in der einfachen Form (Kl. 8/9)
-        close = QPushButton("✕")
-        close.setFixedWidth(28)
-        close.setToolTip("Schließen")
+        close = icon_button("✕", "Schließen", width=30)
         close.clicked.connect(self.close_requested.emit)
         hl.addWidget(close)
         lay.addWidget(header)
@@ -281,7 +282,7 @@ class DebugLogPanel(QWidget):
         # ── oben: Schritt 0, Liste der Runden ──
         top = QWidget()
         tl = QVBoxLayout(top)
-        tl.setContentsMargins(8, 4, 8, 4)
+        tl.setContentsMargins(10, 4, 10, 6)
         tl.setSpacing(6)
         self._banner = QLabel()
         self._banner.setWordWrap(True)
@@ -292,9 +293,9 @@ class DebugLogPanel(QWidget):
         self._list.currentRowChanged.connect(self._on_select)
         tl.addWidget(self._list, 1)
         row = QHBoxLayout()
-        self._btn_new = QPushButton("➕  Neue Runde")
+        self._btn_new = primary(QPushButton("＋  Neue Runde"))
         self._btn_new.clicked.connect(lambda: self.new_round())
-        self._btn_del = QPushButton("Löschen")
+        self._btn_del = danger(QPushButton("Löschen"))
         self._btn_del.setToolTip("Runde löschen")
         self._btn_del.clicked.connect(self._delete)
         self._btn_export = QPushButton("PDF …")
@@ -324,7 +325,7 @@ class DebugLogPanel(QWidget):
         self._form_scroll = scroll   # nur sichtbar, solange eine Runde geöffnet ist
         cards_w = QWidget()
         cl = QVBoxLayout(cards_w)
-        cl.setContentsMargins(8, 6, 8, 8)
+        cl.setContentsMargins(10, 6, 18, 10)
         cl.setSpacing(8)
         self._cards: list[_StepCard] = []
 
@@ -427,7 +428,7 @@ class DebugLogPanel(QWidget):
 
         done_row = QHBoxLayout()
         done_row.addStretch()
-        self._btn_done = QPushButton("✓  Fertig")
+        self._btn_done = primary(QPushButton("✓  Fertig"))
         self._btn_done.setToolTip("Runde zuklappen – sie bleibt gespeichert und lässt sich in "
                                   "der Liste wieder öffnen")
         self._btn_done.clicked.connect(self.close_entry)

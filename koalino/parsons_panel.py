@@ -120,14 +120,6 @@ class PuzzleAuthorDialog(QDialog):
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
 
-        t = THEME
-        self.setStyleSheet(f"background:{t['bg_dark']}; color:{t['text']};")
-        field = (
-            f"background:{t['bg_editor']}; color:{t['text']};"
-            f" border:1px solid {t['border']}; border-radius:8px;"
-        )
-        for w in (self._title, self._desc, self._preview, self._distractors):
-            w.setStyleSheet(field)
 
     def puzzle(self) -> dict:
         return {

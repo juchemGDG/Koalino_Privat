@@ -3,7 +3,7 @@ import re
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QThread
+from PyQt6.QtCore import QThread, Qt
 from PyQt6.QtGui import QIcon, QPixmap
 
 
@@ -111,7 +111,7 @@ def find_logo() -> QIcon:
 # ──────────────────────────────────────────────────────────────────────────────
 # Einheitliche Auswahlliste (statt des nativen, auf dem Mac weißen Popups)
 # ──────────────────────────────────────────────────────────────────────────────
-from PyQt6.QtWidgets import QComboBox, QMenu  # noqa: E402
+from PyQt6.QtWidgets import QComboBox, QMenu, QTabBar, QToolButton  # noqa: E402
 
 
 class ThemedComboBox(QComboBox):
@@ -190,13 +190,40 @@ def tab_close_icons(normal: str, hover: str) -> tuple[str, str]:
             p.setBrush(QColor(bg))
             p.drawEllipse(QPointF(24, 24), 22, 22)
             color = "#ffffff"
-        pen = QPen(QColor(color), 5)
+        pen = QPen(QColor(color), 4)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
-        p.drawLine(QPointF(16, 16), QPointF(32, 32))
-        p.drawLine(QPointF(32, 16), QPointF(16, 32))
+        p.drawLine(QPointF(12, 12), QPointF(36, 36))
+        p.drawLine(QPointF(36, 12), QPointF(12, 36))
         p.end()
         path = f"{_tab_close_dir}/close_{name}.png"
         pm.save(path)
         paths.append(path)
     return paths[0], paths[1]
+
+
+class CloseButtonTabBar(QTabBar):
+    """Reiterleiste mit gut treffbarem Schließen-Knopf.
+
+    Der eingebaute Knopf ist auf macOS fest ~12 px groß (Stylesheet-Größen
+    werden ignoriert). Hier sitzt ein eigener Knopf (``#tabCloseButton``,
+    Aussehen im globalen Stylesheet), der ``tabCloseRequested`` auslöst.
+    """
+
+    def tabInserted(self, index: int):
+        super().tabInserted(index)
+        if not self.tabsClosable():
+            return
+        btn = QToolButton(self)
+        btn.setObjectName("tabCloseButton")
+        btn.setFixedSize(22, 22)
+        btn.setToolTip("Schließen")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(lambda _=False, b=btn: self._close_clicked(b))
+        self.setTabButton(index, QTabBar.ButtonPosition.RightSide, btn)
+
+    def _close_clicked(self, btn):
+        for i in range(self.count()):
+            if self.tabButton(i, QTabBar.ButtonPosition.RightSide) is btn:
+                self.tabCloseRequested.emit(i)
+                return

@@ -123,10 +123,7 @@ class BugReportDialog(QDialog):
         btns = QHBoxLayout()
         btns.addStretch()
         self._btn_send = QPushButton("Senden")
-        self._btn_send.setStyleSheet(
-            f"background:{THEME['accent']}; color:white; font-weight:bold;"
-            " border:none; border-radius:5px; padding:7px 18px;"
-        )
+        self._btn_send.setProperty("primary", True)
         self._btn_send.clicked.connect(self._send)
         btns.addWidget(self._btn_send)
         btn_cancel = QPushButton("Abbrechen")

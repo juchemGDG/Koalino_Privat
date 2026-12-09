@@ -15,6 +15,7 @@ from PyQt6.QtGui import QColor
 
 from . import ap_password, ipad_wlan
 from .qt_utils import ThemedComboBox
+from .dialog_ui import icon_button
 from .config import THEME, SUPPORTED_BOARDS, LIB_REPO_ZIP, python_executable, tool_command, python_env, is_embedded_python
 from .net_hints import with_network_hint
 
@@ -100,90 +101,17 @@ def detect_microbit_variant_from_drive(drive: str | None) -> tuple[str | None, s
 # Hilfsstil
 # ──────────────────────────────────────────────────────────────────────────────
 def _dialog_style():
+    """Nur noch das Konsolen-Log; alle übrigen Steuerelemente kommen aus
+    ``styles.dialog_style()`` (app-weites Dialog-Design)."""
     return f"""
-        QDialog, QWidget {{
-            background: {THEME['bg_mid']};
-            color: {THEME['text']};
-        }}
-        QGroupBox {{
-            border: 1px solid {THEME['border']};
-            border-radius: 6px;
-            margin-top: 8px;
-            padding: 8px;
-            color: {THEME['text_dim']};
-            font-size: 11px;
-        }}
-        QGroupBox::title {{
-            subcontrol-origin: margin;
-            left: 8px;
-            color: {THEME['accent']};
-        }}
-        QComboBox, QLineEdit {{
-            background: {THEME['bg_dark']};
-            color: {THEME['text']};
-            border: 1px solid {THEME['border']};
-            border-radius: 4px;
-            padding: 4px 8px;
-        }}
-        QComboBox::drop-down {{ border: none; }}
-        QPushButton {{
-            background: {THEME['bg_panel']};
-            color: {THEME['text']};
-            border: 1px solid {THEME['border']};
-            border-radius: 5px;
-            padding: 6px 14px;
-        }}
-        QPushButton:hover {{
-            background: {THEME['accent']};
-            color: white;
-            border: 1px solid {THEME['accent']};
-        }}
-        QPushButton:disabled {{
-            background: {THEME['bg_dark']};
-            color: {THEME['text_dim']};
-        }}
-        QListWidget {{
-            background: {THEME['bg_dark']};
-            color: {THEME['text']};
-            border: 1px solid {THEME['border']};
-            border-radius: 4px;
-        }}
-        QListWidget::item:selected {{
-            background: {THEME['accent']};
-            color: white;
-        }}
-        QTextEdit {{
+        QDialog QTextEdit {{
             background: {THEME['terminal_bg']};
             color: {THEME['terminal_text']};
             border: 1px solid {THEME['border']};
-            border-radius: 4px;
+            border-radius: 8px;
             font-family: 'JetBrains Mono', Consolas, monospace;
             font-size: 11px;
         }}
-        QProgressBar {{
-            background: {THEME['bg_dark']};
-            border: 1px solid {THEME['border']};
-            border-radius: 4px;
-            height: 10px;
-        }}
-        QProgressBar::chunk {{
-            background: {THEME['accent']};
-            border-radius: 4px;
-        }}
-        QRadioButton {{ color: {THEME['text']}; spacing: 6px; }}
-        QRadioButton::indicator {{
-            width: 14px; height: 14px; border-radius: 8px;
-            border: 2px solid {THEME['text_dim']}; background: {THEME['bg_dark']};
-        }}
-        QRadioButton::indicator:hover {{ border-color: {THEME['accent']}; }}
-        QRadioButton::indicator:checked {{
-            border: 2px solid {THEME['accent']};
-            background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
-                stop:0 {THEME['accent']}, stop:0.5 {THEME['accent']},
-                stop:0.6 {THEME['bg_dark']}, stop:1 {THEME['bg_dark']});
-        }}
-        QCheckBox {{ color: {THEME['text']}; spacing: 6px; }}
-        QLabel {{ color: {THEME['text']}; }}
     """
 
 
@@ -903,8 +831,7 @@ class FlashDialog(QDialog):
         self._port_combo = ThemedComboBox()
         self._refresh_ports()
         pg.addWidget(self._port_combo)
-        btn_refresh = QPushButton("↻")
-        btn_refresh.setFixedWidth(32)
+        btn_refresh = icon_button("↻", "Ports neu suchen")
         btn_refresh.clicked.connect(self._refresh_ports)
         pg.addWidget(btn_refresh)
         layout.addWidget(self._port_group)
@@ -957,10 +884,7 @@ class FlashDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         self._btn_flash = QPushButton("Jetzt flashen")
-        self._btn_flash.setStyleSheet(
-            f"background:{THEME['accent']}; color:white; font-weight:bold;"
-            f" border:none; border-radius:5px; padding:7px 18px;"
-        )
+        self._btn_flash.setProperty("primary", True)
         self._btn_flash.clicked.connect(self._start_flash)
         btn_row.addWidget(self._btn_flash)
         btn_close = QPushButton("Schließen")
@@ -1801,8 +1725,7 @@ class LibraryManagerDialog(QDialog):
             if idx >= 0:
                 self._port_combo.setCurrentIndex(idx)
         port_row.addWidget(self._port_combo)
-        btn_ref = QPushButton("↻")
-        btn_ref.setFixedWidth(32)
+        btn_ref = icon_button("↻", "Ports neu suchen")
         btn_ref.clicked.connect(self._refresh_ports)
         port_row.addWidget(btn_ref)
         port_row.addStretch()
@@ -1854,10 +1777,7 @@ class LibraryManagerDialog(QDialog):
         btn_row.addWidget(self._btn_local)
         btn_row.addStretch()
         self._btn_install = QPushButton("Ausgewählte installieren")
-        self._btn_install.setStyleSheet(
-            f"background:{THEME['accent']}; color:white; font-weight:bold;"
-            f" border:none; border-radius:5px; padding:7px 18px;"
-        )
+        self._btn_install.setProperty("primary", True)
         self._btn_install.clicked.connect(self._install_selected)
         self._btn_install.setEnabled(False)
         btn_row.addWidget(self._btn_install)
@@ -2223,17 +2143,10 @@ class PipManagerDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         self._btn_install = QPushButton("⬇  Ausgewählte installieren")
-        self._btn_install.setStyleSheet(
-            f"background:{THEME['accent']}; color:white; font-weight:bold;"
-            f" border:none; border-radius:5px; padding:7px 18px;"
-        )
+        self._btn_install.setProperty("primary", True)
         self._btn_install.clicked.connect(self._install_selected)
         btn_row.addWidget(self._btn_install)
         self._btn_uninstall = QPushButton("🗑  Markierte deinstallieren")
-        self._btn_uninstall.setStyleSheet(
-            f"background:{THEME['bg_panel']}; color:{THEME['text']};"
-            f" border:1px solid {THEME['border']}; border-radius:5px; padding:7px 18px;"
-        )
         self._btn_uninstall.clicked.connect(self._uninstall_selected)
         btn_row.addWidget(self._btn_uninstall)
         btn_close = QPushButton("Schließen")

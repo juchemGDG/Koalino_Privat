@@ -245,10 +245,11 @@ try:
     )
     from PyQt6.QtWidgets import (
         QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-        QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+        QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
         QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
         QSizePolicy, QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
     )
+    from .dialog_ui import ButtonBar, Card, danger, hint_label, icon_button, primary
 except ImportError:      # Datenmodell bleibt ohne Qt testbar
     QDialog = None
 
@@ -516,7 +517,11 @@ if QDialog is not None:
             self.setWindowTitle("Ziel")
             self._e = entwurf
             z = dict(ziel or {"art": "sagt", "text": ""})
+            self.setMinimumWidth(440)
             lay = QFormLayout(self)
+            lay.setContentsMargins(22, 20, 22, 16)
+            lay.setSpacing(10)
+            lay.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             self._art = QComboBox()
             for art, text in ZIELARTEN.items():
                 self._art.addItem(text, art)
@@ -556,6 +561,8 @@ if QDialog is not None:
             lay.addRow("Eigener Hinweis:", self._meldung)
             tasten = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                       QDialogButtonBox.StandardButton.Cancel)
+            tasten.button(QDialogButtonBox.StandardButton.Ok).setText("Übernehmen")
+            tasten.button(QDialogButtonBox.StandardButton.Cancel).setText("Abbrechen")
             tasten.accepted.connect(self.accept)
             tasten.rejected.connect(self.reject)
             lay.addRow(tasten)
@@ -622,11 +629,13 @@ if QDialog is not None:
             self._kubix_hinweis_gezeigt = False
 
             lay = QVBoxLayout(self)
+            lay.setContentsMargins(0, 8, 0, 0)
+            lay.setSpacing(0)
             self._tabs = QTabWidget()
             self._tabs.addTab(self._baue_welt_tab(), "1 · Welt bauen")
             self._tabs.addTab(self._baue_aufgabe_tab(), "2 · Aufgabe beschreiben")
             lay.addWidget(self._tabs, 1)
-            lay.addLayout(self._baue_knopfleiste())
+            lay.addWidget(self._baue_knopfleiste())
             QShortcut(QKeySequence.StandardKey.Undo, self, activated=self._rueckgaengig)
             QShortcut(QKeySequence.StandardKey.Save, self, activated=self._speichern)
             self._alles_anzeigen()
@@ -636,12 +645,15 @@ if QDialog is not None:
         def _baue_welt_tab(self) -> QWidget:
             tab = QWidget()
             lay = QHBoxLayout(tab)
+            lay.setContentsMargins(16, 8, 16, 12)
+            lay.setSpacing(14)
 
             # Palette
             links = QVBoxLayout()
-            gruppe = QGroupBox("Werkzeuge")
-            g = QVBoxLayout(gruppe)
-            g.setSpacing(2)
+            links.setSpacing(10)
+            gruppe = Card("Werkzeuge", spacing=2)
+            gruppe.setFixedWidth(230)
+            g = gruppe.body
             self._werkzeuge = QButtonGroup(self)
             self._werkzeuge.setExclusive(True)
             eintraege = [(m, m.capitalize()) for m in MATERIALIEN] + [
@@ -661,19 +673,21 @@ if QDialog is not None:
             g.addSpacing(6)
             g.addWidget(self._als_boden)
             links.addWidget(gruppe)
-            hilfe = QLabel(
-                "<small>Links klicken oder ziehen: anwenden<br>"
+            hilfe = hint_label(
+                "Links klicken oder ziehen: anwenden<br>"
                 "Rechtsklick: obersten Block weg<br>"
                 "Werkzeug aufs Feld ziehen: Drag &amp; Drop<br>"
-                "⌘Z / Strg+Z: rückgängig</small>")
-            hilfe.setWordWrap(True)
+                "⌘Z / Strg+Z: rückgängig")
+            hilfe.setFixedWidth(230)
             links.addWidget(hilfe)
             links.addStretch(1)
             lay.addLayout(links)
 
             # Mitte: Größe + Raster
             mitte = QVBoxLayout()
+            mitte.setContentsMargins(0, 0, 8, 0)
             zeile = QHBoxLayout()
+            zeile.setSpacing(8)
             self._breite, self._tiefe, self._hoehe = QSpinBox(), QSpinBox(), QSpinBox()
             for spin, text, bis in ((self._breite, "Breite (x)", GROESSE_MAX),
                                     (self._tiefe, "Tiefe (y)", GROESSE_MAX),
@@ -681,10 +695,12 @@ if QDialog is not None:
                 spin.setRange(2, bis)
                 zeile.addWidget(QLabel(text))
                 zeile.addWidget(spin)
+                zeile.addSpacing(6)
                 spin.valueChanged.connect(self._groesse_geaendert)
             self._hoehe.setToolTip("Höchste Turmhöhe inklusive Boden (kubix: max_hoehe).")
             zeile.addStretch(1)
-            alles = QPushButton("Alles leeren")
+            alles = danger(QPushButton("Alles leeren"))
+            alles.setAutoDefault(False)
             alles.clicked.connect(self._leeren)
             zeile.addWidget(alles)
             mitte.addLayout(zeile)
@@ -694,17 +710,16 @@ if QDialog is not None:
             self._raster.feld_info.connect(lambda t: self._info.setText(t))
             self._raster.ziel_menue.connect(self._ziel_menue)
             mitte.addWidget(self._raster, 1)
-            self._info = QLabel("")
+            self._info = hint_label("")
             self._info.setMinimumHeight(20)
             mitte.addWidget(self._info)
-            notiz = QLabel("<small>Ansicht von oben: norden ↑, osten →, sueden ↓, westen ←. "
-                           "Im kubix-Fenster ist die Welt gedreht (norden = rechts oben).</small>")
-            notiz.setWordWrap(True)
+            notiz = hint_label("Ansicht von oben: norden ↑, osten →, sueden ↓, westen ←. "
+                               "Im kubix-Fenster ist die Welt gedreht (norden = rechts oben).")
             mitte.addWidget(notiz)
 
             # Rechts: Vorschau
-            rechts = QVBoxLayout()
-            rechts.addWidget(QLabel("<b>So sieht es in kubix aus</b>"))
+            vorschau = Card("So sieht es in kubix aus")
+            rechts = vorschau.body
             self._bild = QLabel("Vorschau wird erstellt …")
             self._bild.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._bild.setMinimumSize(320, 260)
@@ -716,10 +731,11 @@ if QDialog is not None:
             self._kubix_knopf.clicked.connect(lambda: self._installiere and self._installiere(True))
             rechts.addWidget(self._kubix_knopf)
 
-            mitte_w, rechts_w = QWidget(), QWidget()
+            mitte_w, rechts_w = QWidget(), vorschau
             mitte_w.setLayout(mitte)
-            rechts_w.setLayout(rechts)
             split = QSplitter(Qt.Orientation.Horizontal)
+            split.setHandleWidth(10)
+            split.setObjectName("unsichtbar")
             split.addWidget(mitte_w)
             split.addWidget(rechts_w)
             split.setStretchFactor(0, 3)
@@ -730,7 +746,14 @@ if QDialog is not None:
         def _baue_aufgabe_tab(self) -> QWidget:
             tab = QWidget()
             lay = QHBoxLayout(tab)
+            lay.setContentsMargins(16, 8, 16, 12)
+            lay.setSpacing(14)
+            links_karte = Card("Arbeitsblatt")
             links = QFormLayout()
+            links.setSpacing(10)
+            links.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            links.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+            links_karte.add(links)
             self._titel = QLineEdit()
             self._titel.setPlaceholderText("z. B. Über den Fluss")
             self._titel.textChanged.connect(self._texte_geaendert)
@@ -751,19 +774,20 @@ if QDialog is not None:
             self._tipps.setMaximumHeight(90)
             self._tipps.textChanged.connect(self._texte_geaendert)
             links.addRow("Tipps:", self._tipps)
-            verlangt = QHBoxLayout()
+            verlangt = QVBoxLayout()
+            verlangt.setSpacing(6)
             self._verlangt = {}
             for b, text in BAUSTEINE:
                 cb = QCheckBox(text)
                 cb.toggled.connect(self._texte_geaendert)
                 self._verlangt[b] = cb
                 verlangt.addWidget(cb)
-            verlangt.addStretch(1)
             links.addRow("Programm muss\nenthalten:", verlangt)
 
             rechts = QVBoxLayout()
-            ziele = QGroupBox("Ziel – alles muss am Ende erfüllt sein")
-            zl = QVBoxLayout(ziele)
+            rechts.setSpacing(14)
+            ziele = Card("🎯  Ziel – alles muss am Ende erfüllt sein")
+            zl = ziele.body
             self._ziele = QListWidget()
             self._ziele.itemDoubleClicked.connect(lambda _i: self._ziel_bearbeiten())
             zl.addWidget(self._ziele)
@@ -771,63 +795,69 @@ if QDialog is not None:
             for text, fn in (("＋ Ziel …", self._ziel_neu), ("Bearbeiten", self._ziel_bearbeiten),
                              ("Entfernen", self._ziel_entfernen), ("↑", lambda: self._ziel_schieben(-1)),
                              ("↓", lambda: self._ziel_schieben(1))):
-                k = QPushButton(text)
+                k = icon_button(text, width=36) if text in "↑↓" else QPushButton(text)
+                k.setAutoDefault(False)
+                if text.startswith("＋"):
+                    primary(k)
                 k.clicked.connect(fn)
                 knoepfe.addWidget(k)
+            knoepfe.addStretch(1)
             zl.addLayout(knoepfe)
-            zl.addWidget(QLabel("<small>Ziele auf Feldern gehen am schnellsten im Reiter "
-                                "„Welt bauen“ mit dem Werkzeug 🎯.</small>"))
+            zl.addWidget(hint_label("Ziele auf Feldern gehen am schnellsten im Reiter "
+                                    "„Welt bauen“ mit dem Werkzeug 🎯."))
             rechts.addWidget(ziele)
-            loesung = QGroupBox("Musterlösung (nur für dich – kommt nicht auf das Schüler-Blatt)")
-            ll = QVBoxLayout(loesung)
+            loesung = Card("✅  Musterlösung")
+            ll = loesung.body
+            ll.addWidget(hint_label("Nur für dich – kommt nicht auf das Schüler-Blatt."))
             self._loesung = QPlainTextEdit()
             mono = QFont("Menlo")
             mono.setStyleHint(QFont.StyleHint.Monospace)
             self._loesung.setFont(mono)
             self._loesung.setPlaceholderText("figur.gehe(3)\nfigur.drehe_rechts()\n…")
             self._loesung.textChanged.connect(self._texte_geaendert)
-            ll.addWidget(self._loesung)
+            self._loesung.setMinimumHeight(90)
+            ll.addWidget(self._loesung, 1)
             zeile = QHBoxLayout()
             self._test_knopf = QPushButton("▶  Musterlösung testen")
+            self._test_knopf.setAutoDefault(False)
             self._test_knopf.clicked.connect(self._testen)
             zeile.addWidget(self._test_knopf)
             zeile.addStretch(1)
             ll.addLayout(zeile)
+            # Ergebnis als farbiges Feld; bekommt seine volle Höhe (das Code-Feld gibt nach)
             self._test_ergebnis = QLabel("")
             self._test_ergebnis.setWordWrap(True)
             self._test_ergebnis.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._test_ergebnis.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+            self._test_ergebnis.setVisible(False)
             ll.addWidget(self._test_ergebnis)
             rechts.addWidget(loesung, 1)
 
-            lw, rw = QWidget(), QWidget()
-            lw.setLayout(links)
+            lw, rw = links_karte, QWidget()
             rw.setLayout(rechts)
+            rechts.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(lw, 1)
             lay.addWidget(rw, 1)
             return tab
 
         def _baue_knopfleiste(self):
-            zeile = QHBoxLayout()
+            leiste = ButtonBar()
             for text, fn in (("Neu", self._neu), ("Öffnen …", self._oeffnen),
                              ("Speichern", self._speichern), ("Speichern unter …", self._speichern_unter)):
-                k = QPushButton(text)
-                k.clicked.connect(fn)
-                zeile.addWidget(k)
-            zeile.addSpacing(16)
+                leiste.add_button(text, fn, left=True)
+            self._status = hint_label("", wrap=False)
+            leiste.left.addSpacing(8)
+            leiste.left.addWidget(self._status)
             self._mit_loesung = QCheckBox("Arbeitsblatt mit Lösung (Lehrkraft)")
-            zeile.addWidget(self._mit_loesung)
-            export = QPushButton("📄  Vorlage + Arbeitsblatt anlegen")
+            leiste.right.addWidget(self._mit_loesung)
+            leiste.right.addSpacing(8)
+            export = leiste.add_button("📄  Vorlage + Arbeitsblatt anlegen", self._exportieren,
+                                       is_primary=True)
+            export.setDefault(False)
             export.setToolTip("Legt neben der Aufgabendatei das Schülerprogramm (.py) und das "
                               "Arbeitsblatt (.md) an und öffnet beide.")
-            export.clicked.connect(self._exportieren)
-            zeile.addWidget(export)
-            zeile.addStretch(1)
-            self._status = QLabel("")
-            zeile.addWidget(self._status)
-            zu = QPushButton("Schließen")
-            zu.clicked.connect(self.close)
-            zeile.addWidget(zu)
-            return zeile
+            leiste.add_button("Schließen", self.close)
+            return leiste
 
         # ------------------------------------------------------------------
         # Zustand ↔ Oberfläche
@@ -1071,11 +1101,12 @@ if QDialog is not None:
             from . import kubix_aufgaben as ka
             maengel = self._e.maengel()
             if maengel:
-                self._test_ergebnis.setText("⚠️ " + " ".join(maengel))
+                self._zeige_test("⚠️ " + " ".join(maengel), "warnung")
                 return
             js = self._schreibe_tmp(self._e.als_daten(), dateiname_fuer(self._e.titel))
             self._test_knopf.setEnabled(False)
-            self._test_ergebnis.setText("kubix probiert die Musterlösung aus …")
+            self._zeige_test("kubix probiert die Musterlösung aus – das dauert ein paar Sekunden …",
+                             "info")
 
             def lauf():
                 try:
@@ -1089,13 +1120,29 @@ if QDialog is not None:
         def _test_fertig(self, ok: bool, res):
             self._test_knopf.setEnabled(True)
             if not ok:
-                self._test_ergebnis.setText("⚠️ " + self._kubix_meldung(res))
+                self._zeige_test("⚠️ " + self._kubix_meldung(res), "warnung")
                 return
             if res.get("ok"):
-                self._test_ergebnis.setText("✅ Die Musterlösung löst die Aufgabe, "
-                                            "und ein leeres Programm löst sie nicht.")
+                self._zeige_test("✅ Die Musterlösung löst die Aufgabe, "
+                                 "und ein leeres Programm löst sie nicht.", "ok")
             else:
-                self._test_ergebnis.setText("\n".join("❌ " + p for p in res.get("probleme", [])))
+                self._zeige_test("\n".join("❌ " + p for p in res.get("probleme", []))
+                                 or "❌ Die Musterlösung löst die Aufgabe nicht.", "fehler")
+
+        _TEST_FARBEN = {"ok": "#16a34a", "fehler": "#dc2626", "warnung": "#d97706",
+                        "info": "#2563eb"}
+
+        def _zeige_test(self, text: str, art: str = "info"):
+            """Ergebnis der Musterlösungs-Prüfung als farbiges Feld (leer = ausblenden)."""
+            lbl = self._test_ergebnis
+            lbl.setText(text)
+            lbl.setVisible(bool(text))
+            if text:
+                f = self._TEST_FARBEN.get(art, self._TEST_FARBEN["info"])
+                r, g, b = (int(f[i:i + 2], 16) for i in (1, 3, 5))
+                lbl.setStyleSheet(
+                    f"background: rgba({r},{g},{b},30); border: 1px solid rgba({r},{g},{b},120);"
+                    "border-radius: 8px; padding: 8px 10px;")
 
         # ------------------------------------------------------------------
         # Dateien
@@ -1114,7 +1161,7 @@ if QDialog is not None:
             if not self._darf_verwerfen():
                 return
             self._e, self._pfad, self._geaendert, self._rueck = Entwurf(), None, False, []
-            self._test_ergebnis.setText("")
+            self._zeige_test("")
             self._alles_anzeigen()
 
         def oeffne(self, pfad: str) -> bool:
@@ -1124,7 +1171,7 @@ if QDialog is not None:
                 QMessageBox.warning(self, "kubix", f"Die Datei lässt sich nicht öffnen:\n{ex}")
                 return False
             self._pfad, self._geaendert, self._rueck = pfad, False, []
-            self._test_ergebnis.setText("")
+            self._zeige_test("")
             self._alles_anzeigen()
             return True
 
