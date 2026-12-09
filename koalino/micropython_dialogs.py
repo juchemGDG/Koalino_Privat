@@ -2023,10 +2023,11 @@ class _PipWorker(QThread):
     done   = pyqtSignal(bool, str)
 
     def __init__(self, packages: list[str], action: str = "install",
-                 python_exec: str = "", parent=None):
+                 python_exec: str = "", parent=None, upgrade: bool = False):
         super().__init__(parent)
         self._packages = packages
         self._action   = action   # "install" | "uninstall"
+        self._upgrade  = upgrade and action == "install"   # vorhandene Version ersetzen
         self._python   = python_exec or python_executable()
 
     def run(self):
@@ -2053,6 +2054,8 @@ class _PipWorker(QThread):
             # (PYTHONUSERBASE aus python_env), nie ins Programmpaket.
             if self._action == "install" and is_embedded_python(self._python):
                 cmd.append("--user")
+            if self._upgrade:
+                cmd.append("--upgrade")
             cmd.append(pkg)
             if self._action == "uninstall":
                 cmd.append("-y")
@@ -2075,7 +2078,8 @@ class _PipWorker(QThread):
                     )
                     retry = subprocess.run(
                         [self._python, "-m", "pip", "install", "--user",
-                         "--break-system-packages", pkg],
+                         "--break-system-packages"]
+                        + (["--upgrade"] if self._upgrade else []) + [pkg],
                         capture_output=True, text=True, timeout=300,
                         env=python_env(self._python),
                     )
@@ -2341,10 +2345,10 @@ class PipManagerDialog(QDialog):
             return
         self._run_pip(pkgs, "uninstall")
 
-    def _run_pip(self, packages: list[str], action: str):
+    def _run_pip(self, packages: list[str], action: str, upgrade: bool = False):
         self._btn_install.setEnabled(False)
         self._btn_uninstall.setEnabled(False)
-        self._worker = _PipWorker(packages, action, self._python, self)
+        self._worker = _PipWorker(packages, action, self._python, self, upgrade=upgrade)
         self._worker.log.connect(lambda t: self._log.append(t.rstrip()))
         self._worker.done.connect(self._on_done)
         self._worker.start()

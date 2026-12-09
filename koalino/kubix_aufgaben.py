@@ -14,6 +14,7 @@ import tempfile
 from .config import python_env
 
 FEHLT = "fehlt"                 # kubix ist im gewählten Python nicht installiert
+ZU_ALT = "zu_alt"               # kubix kennt den Befehl noch nicht (vor den Aufgabendateien)
 # kubix steht nicht auf PyPI: immer direkt von GitHub installieren. Nie den bloßen
 # Namen „kubix“ an pip geben – sonst käme ein fremdes Paket gleichen Namens.
 PIP_QUELLE = "https://github.com/juchemGDG/kubix/archive/refs/heads/main.zip"
@@ -25,6 +26,18 @@ def _auswerten(returncode: int, stdout: str, stderr: str):
     if returncode != 0:
         if "No module named kubix" in (stderr or "") or "No module named 'kubix'" in (stderr or ""):
             return False, FEHLT
+        # Neuere kubix-Versionen melden Fehler in Aufgabendateien als {"fehler": "…"}
+        for zeile in reversed((stdout or "").strip().splitlines()):
+            try:
+                daten = json.loads(zeile)
+            except ValueError:
+                continue
+            if isinstance(daten, dict) and "fehler" in daten:
+                return False, str(daten["fehler"])
+            break
+        # Ältere kubix-Versionen kennen den Befehl nicht und zeigen nur die Hilfe
+        if returncode == 2 and "python -m kubix" in (stderr or ""):
+            return False, ZU_ALT
         letzte = [z for z in (stderr or "").strip().splitlines() if z.strip()]
         return False, letzte[-1] if letzte else f"kubix meldete einen Fehler (Code {returncode})."
     zeilen = [z for z in (stdout or "").strip().splitlines() if z.strip()]
@@ -56,6 +69,23 @@ def lade_liste(python: str):
 def exportiere(python: str, nr: int, ordner: str):
     """Schreibt Vorlage und Arbeitsblatt in ``ordner``: (True, {py, md}) oder (False, Text)."""
     return _starte(python, "export", str(nr), ordner)
+
+
+def exportiere_datei(python: str, pfad: str, ordner: str, mit_loesung: bool = False):
+    """Aufgabendatei → Vorlage + Arbeitsblatt (+ Kopie der Datei) in ``ordner``:
+    (True, {py, md, json}) oder (False, Text / ZU_ALT / FEHLT)."""
+    args = ["export", pfad, ordner] + (["--loesung"] if mit_loesung else [])
+    return _starte(python, *args)
+
+
+def teste_datei(python: str, pfad: str):
+    """Probiert die Musterlösung ohne Fenster aus: (True, {ok, probleme}) oder (False, Text)."""
+    return _starte(python, "teste", pfad)
+
+
+def bild_datei(python: str, pfad: str, png: str):
+    """Bild der Startwelt: (True, {png}) oder (False, Text)."""
+    return _starte(python, "bild", pfad, png)
 
 
 def im_hintergrund(funktion, *args):
