@@ -37,6 +37,18 @@ def test_source_install_kind():
     assert updater.install_kind() == updater.SOURCE
 
 
+def test_managed_marker(tmp_path):
+    assert updater.is_managed(tmp_path) is False
+    (tmp_path / updater.MANAGED_MARKER).write_text("x")
+    assert updater.is_managed(tmp_path) is True
+    assert updater.asset_for(updater.MANAGED) is None
+
+
+def test_managed_ignored_from_source():
+    # Aus dem Quellcode gestartet gibt es keinen Programmordner mit Markierung.
+    assert updater.is_managed() is False
+
+
 def test_windows_script_mentions_paths():
     s = updater.windows_setup_script(42, r"C:\Temp\x\Koalino-Setup.exe", r"C:\Users\Jörg\Koalino")
     assert '"PID eq 42"' in s

@@ -1,0 +1,49 @@
+; Koalino: Installation fuer alle Benutzer per opsi.
+;
+; Ruft das normale Koalino-Setup (Inno Setup) still mit /ALLUSERS auf. Damit
+; landet Koalino in C:\Program Files\Koalino, und das Setup legt die Datei
+; "managed-install" an: Koalino blendet dann die eigene Update-Funktion aus.
+; Ein Update ist einfach eine erneute Installation (gleiche AppId).
+
+[Actions]
+requiredOpsiscriptVersion >= "4.12.4.23"
+ScriptErrorMessages = false
+
+DefVar $Tasks$
+DefVar $Desktop$
+DefVar $AssocPy$
+DefVar $ExitCode$
+
+Message "Installiere Koalino ..."
+
+; Optionale Aufgaben des Setups aus den Produkt-Properties. /TASKS legt die
+; Auswahl vollstaendig fest, auch bei Updates (nichts wird aus der
+; Vorinstallation uebernommen).
+Set $Desktop$ = LowerCase(GetProductProperty("desktop-icon", "false"))
+Set $AssocPy$ = LowerCase(GetProductProperty("associate-py", "false"))
+Set $Tasks$ = '/TASKS=""'
+if ($Desktop$ = "true") and ($AssocPy$ = "true")
+	Set $Tasks$ = '/TASKS="desktopicon,associatepy"'
+endif
+if ($Desktop$ = "true") and not($AssocPy$ = "true")
+	Set $Tasks$ = '/TASKS="desktopicon"'
+endif
+if not($Desktop$ = "true") and ($AssocPy$ = "true")
+	Set $Tasks$ = '/TASKS="associatepy"'
+endif
+comment "Setup-Aufgaben: " + $Tasks$
+
+Winbatch_install
+Set $ExitCode$ = getLastExitCode
+if not($ExitCode$ = "0")
+	LogError "Koalino-Setup endete mit Exitcode " + $ExitCode$
+	isFatalError "Koalino-Setup fehlgeschlagen (Exitcode " + $ExitCode$ + ")"
+endif
+
+if not(FileExists("%ProgramFiles64Dir%\Koalino\Koalino.exe"))
+	LogError "Koalino.exe wurde nach der Installation nicht gefunden"
+	isFatalError "Koalino.exe fehlt"
+endif
+
+[Winbatch_install]
+"%ScriptPath%\Koalino-Setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS /CLOSEAPPLICATIONS /LOG="%opsiLogDir%\koalino_setup.log" $Tasks$

@@ -1,0 +1,35 @@
+; Koalino: Deinstallation der Installation fuer alle Benutzer per opsi.
+;
+; Der Deinstaller steht im Uninstall-Schluessel, den Inno Setup bei /ALLUSERS
+; unter HKLM anlegt (AppId aus release\installer.iss). Installationen, die
+; Benutzer selbst pro Benutzer vorgenommen haben, bleiben unberuehrt.
+
+[Actions]
+requiredOpsiscriptVersion >= "4.12.4.23"
+ScriptErrorMessages = false
+
+DefVar $UninstKey$
+DefVar $Uninstaller$
+DefVar $ExitCode$
+
+Set $UninstKey$ = "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F4D2A1C-7B3E-4C9A-9D2F-1E5A6B7C8D90}_is1"
+
+Message "Deinstalliere Koalino ..."
+
+; Wert ist bereits in Anfuehrungszeichen: "C:\Program Files\Koalino\unins000.exe"
+Set $Uninstaller$ = GetRegistryStringValueSysnative("[" + $UninstKey$ + "] UninstallString")
+
+if $Uninstaller$ = ""
+	comment "Koalino ist nicht (fuer alle Benutzer) installiert - nichts zu tun."
+else
+	comment "Deinstaller: " + $Uninstaller$
+	Winbatch_uninstall
+	Set $ExitCode$ = getLastExitCode
+	if not($ExitCode$ = "0")
+		LogError "Koalino-Deinstallation endete mit Exitcode " + $ExitCode$
+		isFatalError "Koalino-Deinstallation fehlgeschlagen (Exitcode " + $ExitCode$ + ")"
+	endif
+endif
+
+[Winbatch_uninstall]
+$Uninstaller$ /VERYSILENT /SUPPRESSMSGBOXES /NORESTART

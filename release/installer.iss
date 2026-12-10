@@ -3,6 +3,12 @@
 ; Erzeugt aus dem PyInstaller-One-Folder-Build (dist\Koalino) ein klassisches
 ; Setup, das pro Benutzer ohne Admin-Rechte installiert (wie Thonny).
 ;
+; Fuer Softwareverteilung (opsi, siehe release\opsi) laesst sich mit /ALLUSERS
+; fuer alle Benutzer nach "Program Files" installieren. Dann legt das Setup die
+; Markierungsdatei "managed-install" in den Programmordner: Koalino blendet
+; daraufhin die eigene Update-Funktion aus, aktualisiert wird ueber die
+; Softwareverteilung.
+;
 ; Kompiliert wird ueber release\scripts\build_windows.ps1, das die Versionsnummer
 ; aus koalino/config.py liest und hier als /DAppVersion uebergibt.
 
@@ -28,7 +34,11 @@ VersionInfoVersion={#AppVersionNumeric}
 
 ; --- Per-User-Installation ohne Admin-Rechte (wie Thonny) ---
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\{#AppName}
+; /ALLUSERS auf der Kommandozeile installiert fuer alle Benutzer (opsi).
+PrivilegesRequiredOverridesAllowed=commandline
+; {autopf}: ohne Admin-Rechte %LOCALAPPDATA%\Programs (wie bisher),
+; mit /ALLUSERS C:\Program Files.
+DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 ; Die AppId stammt noch aus NIT_Code-Zeiten. Ohne diese beiden Zeilen nimmt
 ; Inno Setup den alten Ordner (...\Programs\NIT_Code) und die alte
@@ -73,12 +83,16 @@ Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Registry]
-; .py-Dateizuordnung, nur pro Benutzer (HKCU) und nur wenn der Nutzer es waehlt.
-; Ueberschreibt nicht den globalen Standard, sondern setzt die User-Wahl.
-Root: HKCU; Subkey: "Software\Classes\.py\OpenWithProgids"; ValueType: string; ValueName: "{#AppName}.pyfile"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associatepy
-Root: HKCU; Subkey: "Software\Classes\{#AppName}.pyfile"; ValueType: string; ValueName: ""; ValueData: "Python-Datei"; Flags: uninsdeletekey; Tasks: associatepy
-Root: HKCU; Subkey: "Software\Classes\{#AppName}.pyfile\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"; Tasks: associatepy
-Root: HKCU; Subkey: "Software\Classes\{#AppName}.pyfile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: associatepy
+; .py-Dateizuordnung, nur wenn gewaehlt. HKA = HKCU bei Installation pro
+; Benutzer, HKLM bei /ALLUSERS. Ueberschreibt nicht den globalen Standard,
+; sondern bietet Koalino unter "Oeffnen mit" an.
+Root: HKA; Subkey: "Software\Classes\.py\OpenWithProgids"; ValueType: string; ValueName: "{#AppName}.pyfile"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associatepy
+Root: HKA; Subkey: "Software\Classes\{#AppName}.pyfile"; ValueType: string; ValueName: ""; ValueData: "Python-Datei"; Flags: uninsdeletekey; Tasks: associatepy
+Root: HKA; Subkey: "Software\Classes\{#AppName}.pyfile\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"; Tasks: associatepy
+Root: HKA; Subkey: "Software\Classes\{#AppName}.pyfile\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: associatepy
+
+[UninstallDelete]
+Type: files; Name: "{app}\managed-install"
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
@@ -103,6 +117,14 @@ end;
   "NIT_Code" enthaelt und die nicht der neue Installationsordner sind. }
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  { Installation fuer alle Benutzer (/ALLUSERS, z. B. per opsi): Markierung
+    fuer Koalino, die eigene Update-Funktion auszublenden. }
+  if (CurStep = ssPostInstall) and IsAdminInstallMode then
+    SaveStringToFile(ExpandConstant('{app}\managed-install'),
+      'Koalino wurde fuer alle Benutzer installiert (Softwareverteilung).' + #13#10 +
+      'Updates kommen ueber die Softwareverteilung, nicht ueber Koalino selbst.' + #13#10,
+      False);
+
   if (CurStep = ssPostInstall) and (OldAppDir <> '') then
     if (Pos('nit_code', Lowercase(ExtractFileName(RemoveBackslash(OldAppDir)))) > 0)
        and (CompareText(RemoveBackslash(OldAppDir), RemoveBackslash(ExpandConstant('{app}'))) <> 0)

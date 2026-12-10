@@ -1,0 +1,40 @@
+[Package]
+version = "@PACKAGE_VERSION@"
+depends = []
+
+[Product]
+type = "LocalbootProduct"
+id = "koalino"
+name = "Koalino"
+description = """Programmierumgebung für MicroPython (ESP32/Calliope), Python und Blockly im Unterricht (NIT BW). Installiert für alle Benutzer nach C:\\Program Files\\Koalino."""
+advice = """Updates kommen über opsi; die Update-Funktion in Koalino ist bei dieser Installation ausgeblendet. Einstellungen und Programme der Benutzer liegen im Benutzerprofil und bleiben bei Updates und Deinstallation erhalten."""
+version = "@PRODUCT_VERSION@"
+priority = 0
+licenseRequired = false
+productClasses = []
+setupScript = "setup.opsiscript"
+uninstallScript = "uninstall.opsiscript"
+updateScript = ""
+alwaysScript = ""
+onceScript = ""
+customScript = ""
+userLoginScript = ""
+windowsSoftwareIds = []
+
+[[ProductProperty]]
+type = "BoolProductProperty"
+name = "desktop-icon"
+multivalue = false
+editable = false
+description = "Verknüpfung auf dem Desktop aller Benutzer anlegen"
+values = [false, true]
+default = [false]
+
+[[ProductProperty]]
+type = "BoolProductProperty"
+name = "associate-py"
+multivalue = false
+editable = false
+description = "Koalino unter „Öffnen mit“ für .py-Dateien anbieten"
+values = [false, true]
+default = [false]

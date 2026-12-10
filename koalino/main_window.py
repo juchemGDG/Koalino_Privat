@@ -403,7 +403,11 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._add_action(m_help, "🐞  Fehler melden …", self._report_bug)
         self._add_action(m_help, "🧯  Absturzprotokoll anzeigen …", self._show_crash_log)
         m_help.addSeparator()
-        self._add_action(m_help, "⬆  Auf die neueste Version aktualisieren …", self._check_for_update)
+        # Bei zentraler Verteilung (opsi) kommen Updates von dort.
+        from . import updater
+        if not updater.is_managed():
+            self._add_action(m_help, "⬆  Auf die neueste Version aktualisieren …",
+                             self._check_for_update)
         self._add_action(m_help, f"Über {APP_NAME}", self._show_about)
 
     def _add_action(self, menu, label: str, slot, shortcut: str | None = None):
@@ -3163,6 +3167,8 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
                 updater.WIN_PORTABLE: "Diese Koalino-Version ist die portable "
                                       "ZIP-Fassung und kann sich nicht selbst ersetzen.",
                 updater.LINUX_RO: "Der Programmordner ist nicht beschreibbar.",
+                updater.MANAGED: "Koalino wird zentral verteilt (z. B. per opsi) "
+                                 "und dort aktualisiert.",
             }.get(kind, "Für dieses System gibt es kein passendes Paket.")
             box.setInformativeText(reason + "\n\nDownload-Seite im Browser öffnen?")
             box.setStandardButtons(QMessageBox.StandardButton.Open

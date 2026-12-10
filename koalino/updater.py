@@ -13,6 +13,9 @@ Fragt das neueste Release im öffentlichen Release-Repo ab, vergleicht es mit
 - Linux: ``Koalino-linux-<arch>.tar.gz`` wird geladen und entpackt; das
   Hilfsskript tauscht nach dem Beenden den Programmordner aus.
 - Windows-ZIP (portabel) und Start aus dem Quellcode: Download-Seite im Browser.
+- Für alle Benutzer installiert (Softwareverteilung, z. B. opsi): Das Setup legt
+  ``managed-install`` in den Programmordner; der Menüpunkt wird dann
+  ausgeblendet, aktualisiert wird über die Softwareverteilung.
 
 Der Austausch passiert erst, wenn Koalino beendet ist (laufende Dateien lassen
 sich unter Windows nicht ersetzen). Das Hilfsskript wartet dazu auf das Ende
@@ -102,6 +105,10 @@ MACOS_DMG = "macos-dmg"        # Koalino.app, Ordner nicht beschreibbar
 LINUX_DIR = "linux-dir"        # entpacktes Linux-tar.gz, beschreibbar
 LINUX_RO = "linux-readonly"    # Linux, Ordner nicht beschreibbar
 SOURCE = "source"              # aus dem Quellcode gestartet
+MANAGED = "managed"            # per Softwareverteilung (opsi) für alle Benutzer
+
+# Legt installer.iss bei Installation mit /ALLUSERS in den Programmordner.
+MANAGED_MARKER = "managed-install"
 
 
 def _writable(path: Path) -> bool:
@@ -118,10 +125,21 @@ def app_location() -> Path:
     return exe.parent
 
 
+def is_managed(loc: Path | None = None) -> bool:
+    """Zentral verteilt (opsi o. Ä.): Koalino aktualisiert sich nicht selbst."""
+    if loc is None:
+        if not getattr(sys, "frozen", False):
+            return False
+        loc = app_location()
+    return (loc / MANAGED_MARKER).is_file()
+
+
 def install_kind() -> str:
     if not getattr(sys, "frozen", False):
         return SOURCE
     loc = app_location()
+    if is_managed(loc):
+        return MANAGED
     if sys.platform == "win32":
         return WIN_SETUP if any(loc.glob("unins*.exe")) else WIN_PORTABLE
     if sys.platform == "darwin":

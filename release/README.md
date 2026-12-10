@@ -43,6 +43,7 @@ Hinweise:
 - macOS: `Koalino-macos.dmg`
 - Windows: `Koalino-Setup.exe` (Installer, empfohlen) und `Koalino-windows.zip` (portabel)
 - Linux: `Koalino-linux-x86_64.tar.gz`
+- opsi (Softwareverteilung, z. B. paedML Windows): `koalino_<version>-1.opsi`
 
 ## Lokal bauen
 
@@ -186,6 +187,34 @@ frischen venv `pip freeze` – dann fehlen aber die Plattform-Marker (`pefile`,
 > (Linux x86_64 und ARM, macOS, Windows): Actions → *Build Release Packages* →
 > *Run workflow*. Erst wenn alle Builds gruen sind und die App startet, committen.
 
+## opsi-Paket (Softwareverteilung)
+
+Fuer Schulen mit opsi (z. B. paedML Windows) haengt der Workflow zusaetzlich
+`koalino_<version>-1.opsi` an das Release (Job `build-opsi`). Das Paket enthaelt
+die normale `Koalino-Setup.exe` aus `build-windows` und die Vorlage aus
+`release/opsi/` (`OPSI/control.toml`, `CLIENT_DATA/*.opsiscript`). Gebaut wird
+mit `opsi-makepackage` (Paket `opsi-utils` aus dem opsi-4.3-Repository) ueber
+`release/scripts/build_opsi.sh`. Der Job ist `continue-on-error`: Scheitert er,
+erscheint das Release trotzdem, nur ohne opsi-Paket.
+
+- **Installation:** `setup.opsiscript` ruft das Setup still mit `/ALLUSERS` auf.
+  Koalino landet in `C:\Program Files\Koalino`, Startmenue-Eintrag fuer alle.
+  Ohne `/ALLUSERS` installiert das Setup wie bisher pro Benutzer ohne Admin-Rechte.
+- **Updates:** Bei `/ALLUSERS` legt das Setup `managed-install` in den
+  Programmordner. Koalino blendet dann *Hilfe → Auf die neueste Version
+  aktualisieren* aus (`updater.is_managed()`); aktualisiert wird, indem die neue
+  Paketversion in opsi eingespielt und auf `setup` gesetzt wird.
+- **Properties:** `desktop-icon` (Desktop-Verknuepfung) und `associate-py`
+  (Koalino unter „Oeffnen mit“ fuer `.py`), beide standardmaessig aus.
+- **Deinstallation:** `uninstall.opsiscript` ruft den Inno-Deinstaller aus dem
+  HKLM-Uninstall-Schluessel (AppId aus `installer.iss`) auf. Benutzerdaten
+  (Einstellungen, Sketchbook) bleiben im Profil erhalten.
+- **Versionen:** Produktversion = `APP_VERSION` (opsi erlaubt nur Buchstaben,
+  Ziffern, Punkte: `1.18.0-beta.1` → `1.18.0.beta.1`), Paketversion `1`
+  (`OPSI_PACKAGE_VERSION`, nur fuer einen Neubau bei gleicher Koalino-Version).
+- **Einspielen auf dem opsi-Server:** `opsi-package-manager -i koalino_<version>-1.opsi`
+  (oder ueber opsi-configed / die paedML-Oberflaeche).
+
 ## Datenschutz-Hinweise im Release-Repo
 
 Der Über-Dialog verlinkt auf `https://github.com/juchemGDG/Koalino/blob/main/docs/datenschutz.md`.
@@ -207,3 +236,4 @@ Die Workflow-Datei liegt in `.github/workflows/release-build.yml` und baut die A
 - automatisch bei Tags wie `v1.2.3`
 
 Bei Tag-Builds werden die Dateien zusaetzlich als GitHub-Release-Assets hochgeladen.
+Das opsi-Paket entsteht im Job `build-opsi` nach dem Windows-Build (siehe oben).
