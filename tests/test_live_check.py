@@ -51,3 +51,26 @@ def test_typografische_anfuehrungszeichen():
 
 def test_unbekannte_meldung_hat_trotzdem_text():
     assert explain("SyntaxError", "etwas völlig Neues")
+
+
+def test_doppelpunkt_statt_semikolon():
+    src = ("for _ in range(5):\n"
+           "    led.on(): time.sleep(0.3)\n"
+           "    led.off(): time.sleep(0.3)\n")
+    issue = check(src)
+    assert issue.line == 2
+    assert src.split("\n")[1][issue.col:issue.end_col] == ":"
+    assert "Semikolon" in issue.text_de
+
+
+def test_doppelpunkt_statt_semikolon_nach_if():
+    issue = check("if x:\n    a = 1: b = 2\n")
+    assert "Semikolon" in issue.text_de
+    issue = check("if x: a(): b()\n")
+    assert issue.col == 9 and "Semikolon" in issue.text_de
+
+
+def test_echte_doppelpunkte_kein_semikolon_hinweis():
+    for src in ("if x == 1 print(2):\n", "d = {1: 2\n", "def f(:\n    pass\n"):
+        issue = check(src)
+        assert issue is not None and "Semikolon" not in issue.text_de, src

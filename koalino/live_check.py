@@ -102,6 +102,9 @@ _RULES: list[tuple[str, str]] = [
      "Hier fehlt eine öffnende Klammer ( – z. B. def name(): …"),
     (r"^unexpected EOF while parsing$|^invalid syntax \(unexpected EOF",
      "Das Programm endet mitten in einer Anweisung – fehlt eine schließende Klammer?"),
+    (r"^illegal target for annotation$",
+     "Vor diesem Doppelpunkt steht etwas, das hier nicht erlaubt ist. Zwei Befehle in "
+     "einer Zeile trennt man mit ; (Semikolon), nicht mit :"),
     (r"^invalid syntax$",
      "Python versteht diese Stelle nicht – prüfe Schreibweise, Klammern und Doppelpunkte."),
 ]
@@ -173,5 +176,55 @@ def _issue_from(e: SyntaxError, source: str) -> SyntaxIssue:
         if col == end_col:
             col, end_col = 0, len(text)
     msg = e.msg or ""
+    if not isinstance(e, IndentationError):
+        sep = _colon_as_separator(lines, line)
+        if sep is not None:
+            return SyntaxIssue(line=line, col=sep, end_line=line, end_col=sep + 1,
+                               etype=etype, message=msg, text_de=_COLON_SEPARATOR)
     return SyntaxIssue(line=line, col=col, end_line=end_line, end_col=end_col,
                        etype=etype, message=msg, text_de=explain(etype, msg))
+
+
+_COLON_SEPARATOR = ("Zwei Befehle in einer Zeile trennt man mit ; (Semikolon), nicht mit : – "
+                    "übersichtlicher ist ein Befehl pro Zeile.")
+
+
+def _colon_as_separator(lines: list[str], line: int) -> int | None:
+    """Spalte eines Doppelpunkts, der als Befehlstrenner gemeint war (``a(): b()``).
+
+    Python meldet dafür nur „illegal target for annotation“ oder „invalid syntax“.
+    Ein Doppelpunkt außerhalb von Klammern zählt, wenn das Programm mit ``;`` an
+    seiner Stelle in dieser Zeile lesbar wird. Echte Doppelpunkte (``if x:``,
+    ``{1: 2}``, ``x: int``) sind davon nicht betroffen: Ersetzt man sie, bleibt der
+    Fehler in der Zeile bestehen.
+    """
+    import io
+    import tokenize
+    text = lines[line - 1]
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text + "\n").readline))
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    depth = 0
+    for tok in tokens:
+        if tok.type != tokenize.OP:
+            continue
+        if tok.string in "([{":
+            depth += 1
+        elif tok.string in ")]}":
+            depth -= 1
+        elif tok.string == ":" and depth == 0:
+            col = tok.start[1]
+            trial = lines[:]
+            trial[line - 1] = text[:col] + ";" + text[col + 1:]
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    compile("\n".join(trial), "<editor>", "exec", dont_inherit=True)
+            except SyntaxError as e2:
+                if (e2.lineno or 0) <= line:
+                    continue   # Fehler bleibt in dieser Zeile (oder davor)
+            except (ValueError, MemoryError, RecursionError):
+                return None
+            return col
+    return None
