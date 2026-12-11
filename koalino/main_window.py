@@ -806,8 +806,11 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
     def _acquire_port(self) -> bool:
         """True wenn Port frei war und jetzt reserviert wird, sonst False."""
         if self._port_busy or self._device_cmd_busy:
+            # Den Port belegt Koalino selbst (nicht ein anderes Programm) – sagen, womit.
+            what = ("die Dateiliste des Controllers wird gerade geladen"
+                    if self._device_panel.is_busy() else "ein anderer Vorgang läuft noch")
             self._console.append_error(
-                "⚠  Port wird gerade verwendet. Bitte kurz warten.\n"
+                f"⚠  Port wird gerade verwendet ({what}). Bitte kurz warten.\n"
             )
             return False
         self._port_busy = True

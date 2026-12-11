@@ -311,10 +311,15 @@ def tool_command(module: str) -> list[str]:
     (``No module named mpremote``). Die Module sind ins PyInstaller-Bundle
     eingepackt und werden vom Launcher in-process ausgeführt.
 
-    Im Dev-Modus wird der venv-/aktuelle Python verwendet.
+    Im Dev-Modus wird der venv-/aktuelle Python verwendet. mpremote läuft in
+    beiden Fällen über ``mpremote_compat`` (Raw-REPL-Einstieg, der einen Reset
+    beim Öffnen des Ports übersteht); das Element ``"mpremote"`` bleibt im
+    Befehl, ``ble_board`` erkennt mpremote-Aufrufe daran.
     """
     if getattr(sys, "frozen", False):
         return [sys.executable, "-m", module]
+    if module == "mpremote":
+        return [python_executable(), str(Path(__file__).with_name("mpremote_compat.py")), module]
     return [python_executable(), "-m", module]
 
 

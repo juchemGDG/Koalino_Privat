@@ -16,10 +16,12 @@ multiprocessing.freeze_support()
 if getattr(sys, "frozen", False) and len(sys.argv) >= 3 and sys.argv[1] == "-m":
     _module = sys.argv[2]
     if _module == "mpremote":
-        from mpremote import main as _mpremote_main
+        # Mit robustem Raw-REPL-Einstieg (ESP32 startet beim Öffnen des Ports neu,
+        # siehe koalino/mpremote_compat.py)
+        from koalino import mpremote_compat as _mpremote_compat
         sys.argv = ["mpremote", *sys.argv[3:]]
         try:
-            sys.exit(_mpremote_main.main())
+            sys.exit(_mpremote_compat.main())
         except Exception as _exc:
             # Ohne Abfangen zeigt der PyInstaller-Bootloader (console=False) ein
             # Windows-Fehlerfenster ("Unhandled exception in script"). Stattdessen

@@ -378,6 +378,10 @@ class DeviceListWorker(QThread):
                 if r.returncode == 0:
                     break
                 last_err = r.stderr.strip() or "Verbindung fehlgeschlagen"
+            # Echte Ursache ins Protokoll (Hilfe → Absturzprotokoll), nicht nur die
+            # freundliche Kurzmeldung – sonst ist ein Fehler beim Kunden nicht zu klären.
+            crash_log.note(f"Dateiliste: Versuch {attempt + 1} gescheitert: "
+                           f"{last_err.strip().splitlines()[-1][:200] if last_err.strip() else '?'}")
             if "raw repl" in last_err.lower() or "could not enter" in last_err.lower() \
                     or (r is None):
                 time.sleep(0.8)
@@ -809,6 +813,12 @@ class DeviceFilePanel(QWidget):
                 self._status_lbl.setVisible(False)
                 self._list.setVisible(True)
                 return
+            # Noch keine Liste: den Fehler schon jetzt zeigen, nicht weiter „Lade …“ –
+            # sonst wirkt das Panel minutenlang hängend, ohne Hinweis auf die Ursache.
+            self._status_lbl.setText(
+                f"⚠ {msg}\n\n⏳ Neuer Versuch ({self._auto_retries}/3) …")
+            self._status_lbl.setVisible(True)
+            return
         # Alle Versuche gescheitert: Die alte Liste stammt womöglich von einem
         # anderen Controller (z. B. neu eingesteckt, noch ohne MicroPython) –
         # nicht länger anzeigen, sondern den Fehler.
