@@ -130,7 +130,7 @@ def test_auswerten_fehler_und_zu_alt():
 
 @pytest.fixture
 def app():
-    from PyQt6 import QtWidgets
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")   # CI-Tests laufen ohne PyQt6
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
