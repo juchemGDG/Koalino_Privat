@@ -8,6 +8,7 @@ bleibt die Kopplung lose und die Bibliothek unabhängig weiterentwickelbar.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 
@@ -116,7 +117,7 @@ def im_hintergrund(funktion, *args):
 
 try:
     from PyQt6.QtWidgets import (
-        QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout,
+        QDialog, QFileDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout,
     )
     from PyQt6.QtCore import QSize, Qt
 except ImportError:      # reine Logik bleibt ohne Qt testbar
@@ -173,10 +174,13 @@ if QDialog is not None:
             return w
 
     class KubixAufgabenDialog(QDialog):
-        """Auswahl einer kubix-Aufgabe."""
+        """Auswahl einer kubix-Aufgabe – aus der Sammlung oder als eigene Aufgabendatei
+        (``*.kubix.json``, z. B. aus dem Aufgaben-Builder)."""
 
-        def __init__(self, aufgaben: list[dict], parent=None):
+        def __init__(self, aufgaben: list[dict], parent=None, ordner: str = ""):
             super().__init__(parent)
+            self._ordner = ordner          # Startordner für „Aufgabe öffnen …“
+            self._datei = None             # gewählte Aufgabendatei (statt einer Nummer)
             self.setWindowTitle("kubix – Aufgaben")
             self.setMinimumSize(560, 520)
             lay = QVBoxLayout(self)
@@ -222,6 +226,8 @@ if QDialog is not None:
             lay.addLayout(inhalt, 1)
 
             leiste = ButtonBar()
+            oeffnen = leiste.add_button("📂  Aufgabe öffnen …", self._datei_oeffnen, left=True)
+            oeffnen.setToolTip("Eine selbst erstellte Aufgabendatei (*.kubix.json) laden")
             anzahl = QLabel(f"{len(aufgaben)} Aufgaben")
             anzahl.setObjectName("hint")
             leiste.left.addWidget(anzahl)
@@ -246,6 +252,18 @@ if QDialog is not None:
             if cur is None or cur.isHidden():
                 self._liste.setCurrentItem(erster)
             self._start.setEnabled(erster is not None)
+
+        def _datei_oeffnen(self):
+            start = self._ordner if self._ordner and os.path.isdir(self._ordner) else os.path.expanduser("~")
+            pfad, _ = QFileDialog.getOpenFileName(
+                self, "kubix-Aufgabe öffnen", start, "kubix-Aufgaben (*.kubix.json)")
+            if pfad:
+                self._datei = pfad
+                self.accept()
+
+        def gewaehlte_datei(self):
+            """Pfad der geöffneten Aufgabendatei oder None (dann gilt ``gewaehlt()``)."""
+            return self._datei
 
         def gewaehlt(self):
             item = self._liste.currentItem()

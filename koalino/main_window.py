@@ -52,7 +52,7 @@ from .block_panel import BlockEditorWindow
 from .parsons_panel import ParsonsWindow
 from .ais_chat_panel import AisChatPanel
 from .worksheet_panel import WorksheetPanel
-from .help_dialog import HelpDialog, guide_path
+from .help_dialog import HelpDialog, guide_path, kubix_ref_path
 from .pap_editor import IbdEditorWindow, PapEditorWindow, SchaltLabWindow
 from .statplot_window import StatPlotWindow
 from .settings_dialog import SettingsDialog
@@ -350,6 +350,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         self._add_action(self._m_python, "📦  Pakete installieren (pip) …", self._open_pip_manager)
         self._add_action(self._m_python, "🧊  kubix-Aufgaben …", self._open_kubix_aufgaben)
         self._add_action(self._m_python, "🧱  kubix-Aufgabe erstellen …", self._open_kubix_builder)
+        self._add_action(self._m_python, "📘  kubix-Kurzreferenz", self._show_kubix_reference)
         self._m_upy = mb.addMenu("MicroPython")
         self._m_upy.setEnabled(False)
 
@@ -396,6 +397,7 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         # ── Hilfe ──
         m_help = mb.addMenu("Hilfe")
         self._add_action(m_help, "📖  Kurzanleitung", self._show_quickstart, "F1")
+        self._add_action(m_help, "📘  kubix-Kurzreferenz", self._show_kubix_reference)
         self._add_action(m_help, "🗺  Fehler finden: Schritt für Schritt", self._show_debug_map)
         m_help.addSeparator()
         self._add_action(m_help, "🤖  NiT_Coder (ais.chat) …", self._show_ais_prompt)
@@ -2693,17 +2695,35 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
         if not ok:
             QMessageBox.warning(self, "kubix", str(daten))
             return
-        dlg = ka.KubixAufgabenDialog(daten, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.gewaehlt() is None:
-            return
         ordner = os.path.join(self._cfg.sketchbook, ka.ORDNERNAME)
-        crash_log.note(f"kubix: Export nach {ordner}")
+        dlg = ka.KubixAufgabenDialog(daten, self, ordner=ordner)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        datei = dlg.gewaehlte_datei()
+        if datei is None and dlg.gewaehlt() is None:
+            return
+        crash_log.note(f"kubix: Export nach {ordner}" + (f" (Datei {datei})" if datei else ""))
         self.statusBar().showMessage("kubix: Aufgabe wird angelegt …")
         try:
-            ok, res = ka.im_hintergrund(ka.exportiere, python, dlg.gewaehlt(), ordner)
+            if datei:
+                # Eigene Aufgabendatei: wird mit in den Aufgabenordner kopiert,
+                # damit aufgabe("….kubix.json") sie neben der Vorlage findet.
+                ok, res = ka.im_hintergrund(ka.exportiere_datei, python, datei, ordner)
+            else:
+                ok, res = ka.im_hintergrund(ka.exportiere, python, dlg.gewaehlt(), ordner)
         finally:
             self.statusBar().clearMessage()
         crash_log.note(f"kubix: Export fertig (ok={ok})")
+        if not ok and res == ka.ZU_ALT:
+            antwort = QMessageBox.question(
+                self, "kubix aktualisieren?",
+                "Diese kubix-Version kennt noch keine Aufgabendateien.\n\n"
+                "Jetzt von GitHub aktualisieren? (Internetverbindung nötig)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if antwort == QMessageBox.StandardButton.Yes:
+                self._kubix_installieren(python, upgrade=True)
+            return
         if not ok:
             QMessageBox.warning(self, "kubix", str(res))
             return
@@ -3080,6 +3100,21 @@ class MainWindow(GitIntegrationMixin, QMainWindow):
             dlg = HelpDialog(guide, self)
             dlg.panel.insert_into_editor_requested.connect(self._on_worksheet_insert_code)
             self._help_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _show_kubix_reference(self):
+        """kubix-Kurzreferenz (mitgelieferte .md): die wichtigsten Befehle auf einen Blick."""
+        dlg = getattr(self, "_kubix_ref_dialog", None)
+        if dlg is None:
+            ref = kubix_ref_path()
+            if ref is None:
+                QMessageBox.warning(self, "kubix-Kurzreferenz", "Die kubix-Kurzreferenz wurde nicht gefunden.")
+                return
+            dlg = HelpDialog(ref, self, title="kubix-Kurzreferenz")
+            dlg.panel.insert_into_editor_requested.connect(self._on_worksheet_insert_code)
+            self._kubix_ref_dialog = dlg
         dlg.show()
         dlg.raise_()
         dlg.activateWindow()

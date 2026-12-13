@@ -53,3 +53,37 @@ def test_installation_kommt_von_github_nicht_pypi():
     from pathlib import Path
     quelle = (Path(ka.__file__).parent / "main_window.py").read_text(encoding="utf-8")
     assert '_run_pip(["kubix"]' not in quelle and "ka.PIP_QUELLE" in quelle
+
+
+def test_kurzreferenz_liegt_bei_und_nennt_nur_echte_befehle():
+    import re
+    from koalino.config import asset_path
+    ref = asset_path("hilfe/kubix_Kurzreferenz.md")
+    assert ref is not None
+    text = ref.read_text(encoding="utf-8")
+    befehle = set(re.findall(r"(?:figur|welt)\.([a-z_]+)", text))
+    assert {"gehe", "drehe_links", "baue", "vorne_frei", "stapel"} <= befehle
+    kubix = __import__("pytest").importorskip("kubix")
+    for name in befehle:
+        assert hasattr(kubix.Figur, name) or hasattr(kubix.Welt, name), name
+
+
+def test_dialog_aufgabe_oeffnen(tmp_path, monkeypatch):
+    import pytest
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")   # CI-Tests laufen ohne PyQt6
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])   # noqa: F841 (Referenz halten)
+    datei = tmp_path / "meine.kubix.json"
+    datei.write_text("{}")
+    gesehen = {}
+
+    def waehle(_parent, _titel, start, _filter):
+        gesehen["start"] = start
+        return str(datei), ""
+
+    monkeypatch.setattr(ka.QFileDialog, "getOpenFileName", staticmethod(waehle))
+    dlg = ka.KubixAufgabenDialog([{"nr": 1, "titel": "A", "konzept": "Schleife"}], ordner=str(tmp_path))
+    assert dlg.gewaehlte_datei() is None and dlg.gewaehlt() == 1
+    dlg._datei_oeffnen()
+    assert gesehen["start"] == str(tmp_path)
+    assert dlg.gewaehlte_datei() == str(datei)
+    assert dlg.result() == QtWidgets.QDialog.DialogCode.Accepted

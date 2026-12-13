@@ -10,19 +10,26 @@ from .config import asset_path
 from .worksheet_panel import WorksheetPanel
 
 GUIDE_NAME = "Kurzanleitung.md"
+KUBIX_REF_NAME = "kubix_Kurzreferenz.md"
 
 
 def guide_path() -> Path | None:
     return asset_path(f"hilfe/{GUIDE_NAME}")
 
 
-class HelpDialog(QDialog):
-    """Nicht-modales Fenster mit der Kurzanleitung (Rendering wie Arbeitsblatt-Vorschau)."""
+def kubix_ref_path() -> Path | None:
+    return asset_path(f"hilfe/{KUBIX_REF_NAME}")
 
-    def __init__(self, guide: Path, parent=None):
+
+class HelpDialog(QDialog):
+    """Nicht-modales Fenster mit einer mitgelieferten Anleitung (Kurzanleitung,
+    kubix-Kurzreferenz …); Rendering wie die Arbeitsblatt-Vorschau."""
+
+    def __init__(self, guide: Path, parent=None, title: str = "Kurzanleitung"):
         super().__init__(parent)
         self._guide = guide
-        self.setWindowTitle("Kurzanleitung")
+        self._title = title
+        self.setWindowTitle(title)
         self.resize(900, 760)
 
         layout = QVBoxLayout(self)
@@ -43,19 +50,21 @@ class HelpDialog(QDialog):
         self.panel.load_file(str(guide))
 
     def _save_copy(self):
-        target = QFileDialog.getExistingDirectory(self, "Zielordner für die Kurzanleitung")
+        target = QFileDialog.getExistingDirectory(self, f"Zielordner für: {self._title}")
         if not target:
             return
         try:
             dest = Path(target)
-            shutil.copy2(self._guide, dest / GUIDE_NAME)
+            shutil.copy2(self._guide, dest / self._guide.name)
             img = self._guide.parent / "img"
-            if img.is_dir():
+            mit_bildern = img.is_dir() and "](img/" in self._guide.read_text(encoding="utf-8")
+            if mit_bildern:
                 shutil.copytree(img, dest / "img", dirs_exist_ok=True)
         except OSError as e:
             QMessageBox.warning(self, "Speichern fehlgeschlagen", str(e))
             return
         QMessageBox.information(
             self, "Gespeichert",
-            f"{GUIDE_NAME} und der Ordner „img“ liegen jetzt in:\n{target}",
+            (f"{self._guide.name} und der Ordner „img“ liegen jetzt in:\n{target}" if mit_bildern
+             else f"{self._guide.name} liegt jetzt in:\n{target}"),
         )
